@@ -1,0 +1,39 @@
+@echo off
+rem Builds and signs the MSIX package from out\TileinStart.exe.
+rem The file is named after the version and the architecture of the manifest: out\TileinStart_1.2.3.4_x64.msix.
+rem The certificate is self-signed, CN=Benco, and created in the store of the user when it is missing: a machine installs the package only once it trusts that certificate.
+setlocal
+cd /d "%~dp0.."
+
+if not exist "out\TileinStart.exe" ( echo out\TileinStart.exe is missing - run build.cmd first & exit /b 1 )
+
+set "SDK="
+for /d %%D in ("%ProgramFiles(x86)%\Windows Kits\10\bin\10.*") do if exist "%%D\x64\makeappx.exe" set "SDK=%%D\x64"
+if not defined SDK ( echo Windows SDK not found ^(makeappx^) & exit /b 2 )
+
+set "VERSION="
+set "ARCH="
+for /f "usebackq tokens=1,2" %%A in (`powershell -NoProfile -Command "$i=([xml](Get-Content -LiteralPath 'packaging\AppxManifest.xml' -Raw -Encoding UTF8)).Package.Identity; '{0} {1}' -f $i.Version,$i.ProcessorArchitecture"`) do ( set "VERSION=%%A" & set "ARCH=%%B" )
+if not defined ARCH ( echo Version or architecture not found in packaging\AppxManifest.xml & exit /b 2 )
+set "PACKAGE=out\TileinStart_%VERSION%_%ARCH%.msix"
+
+rem Staging of the content of the package
+if exist build\msix rmdir /s /q build\msix
+mkdir build\msix\assets
+copy /y packaging\AppxManifest.xml build\msix\AppxManifest.xml >nul || exit /b 3
+copy /y packaging\assets\*.png build\msix\assets\ >nul || exit /b 3
+copy /y out\TileinStart.exe build\msix\TileinStart.exe >nul || exit /b 3
+copy /y LICENSE build\msix\LICENSE.txt >nul || exit /b 3
+copy /y external\wil\LICENSE build\msix\WIL-LICENSE.txt >nul || exit /b 3
+copy /y external\wil\ThirdPartyNotices.txt build\msix\WIL-THIRD-PARTY-NOTICES.txt >nul || exit /b 3
+
+rem The packages of other versions stay in out: tests\ui\Run-PackageTest.ps1 tests the update from the latest of them.
+"%SDK%\makeappx.exe" pack /o /d build\msix /p "%PACKAGE%" || exit /b 4
+
+rem Development certificate: created when it is missing, then its public key is exported for the machines that are to trust it
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s='CN=Benco'; $c=Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {$_.Subject -eq $s} | Select-Object -First 1; if (-not $c){ $c=New-SelfSignedCertificate -Type CodeSigningCert -Subject $s -CertStoreLocation Cert:\CurrentUser\My -KeyUsage DigitalSignature -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(5) -FriendlyName 'Tile in Start dev' }; Export-Certificate -Cert $c -FilePath 'out\TileinStart-devcert.cer' -Force | Out-Null; Write-Host ('Certificate: '+$c.Thumbprint)" || exit /b 5
+
+"%SDK%\signtool.exe" sign /fd SHA256 /n "Benco" "%PACKAGE%" || exit /b 6
+
+echo OK - %PACKAGE%
+endlocal
