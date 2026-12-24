@@ -1,0 +1,1031 @@
+#include "view.h"
+#include "picker.h"
+#include <commctrl.h>
+#include <commdlg.h>
+#include <windowsx.h>
+#include "menu.h"
+#include "language.h"
+
+namespace tis {
+using namespace Gdiplus;
+namespace {
+void refreshEditFrame(HWND field) {
+    SetWindowPos(field,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+}
+LONG editPadding(HWND field,LONG height) {
+    const auto dc=CreateCompatibleDC(nullptr);
+    if (!dc) return 0;
+    const auto font=GetWindowFont(field);
+    const auto previous=font?SelectObject(dc,font):nullptr;
+    TEXTMETRICW metrics{};
+    GetTextMetricsW(dc,&metrics);
+    if (previous) SelectObject(dc,previous);
+    DeleteDC(dc);
+    if (metrics.tmHeight<=0 || height<=metrics.tmHeight) return 0;
+    const auto style=static_cast<DWORD>(GetWindowLongPtrW(field,GWL_STYLE));
+    const auto lines=(style&ES_MULTILINE)?height/metrics.tmHeight:1L;
+    // The framed dialog edits already inset the text inside their border.
+    const auto extended=static_cast<DWORD>(GetWindowLongPtrW(field,GWL_EXSTYLE));
+    const auto inset=(extended&WS_EX_CLIENTEDGE)?MulDiv(1,static_cast<int>(GetDpiForWindow(field)),96):0;
+    return std::max(0L,(height-lines*metrics.tmHeight)/2-inset);
+}
+UINT insetEdit(HWND field,BOOL,NCCALCSIZE_PARAMS* bounds) {
+    // Both forms of WM_NCCALCSIZE start with the proposed client rectangle.
+    auto& area=bounds->rgrc[0];
+    area.top+=editPadding(field,area.bottom-area.top);
+    return 0;
+}
+constexpr UINT_PTR editFrameId=1;
+LRESULT CALLBACK editFrame(HWND field,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR) {
+    if (msg==WM_NCDESTROY) RemoveWindowSubclass(field,editFrame,editFrameId);
+    const auto result=DefSubclassProc(field,msg,wp,lp);
+    if (msg==WM_NCCALCSIZE && lp) {
+        (void)HANDLE_WM_NCCALCSIZE(field,wp,lp,insetEdit);
+    } else if (msg==WM_SETFONT) {
+        refreshEditFrame(field);
+    } else if (msg==WM_NCPAINT) {
+        // Fill only the extra top inset. The original edit still owns its
+        // border, selection, scrolling, text layout and caret.
+        WINDOWINFO info{};
+        info.cbSize=sizeof(info);
+        if (GetWindowInfo(field,&info)) {
+            const auto& outer=info.rcWindow;
+            const auto& inner=info.rcClient;
+            RECT gap{inner.left-outer.left,outer.bottom-inner.bottom,
+                     inner.right-outer.left,inner.top-outer.top};
+            if (gap.bottom>gap.top) {
+                if (const auto dc=GetWindowDC(field)) {
+                    const auto brush=FORWARD_WM_CTLCOLOREDIT(GetParent(field),dc,field,SendMessageW);
+                    FillRect(dc,&gap,brush?brush:GetSysColorBrush(COLOR_WINDOW));
+                    ReleaseDC(field,dc);
+                }
+            }
+        }
+    }
+    return result;
+}
+}
+void centerEdit(HWND field) {
+    if (SetWindowSubclass(field,editFrame,editFrameId,0)) refreshEditFrame(field);
+}
+
+static Color rgb(unsigned c) { return Color(0xff000000|c); }
+bool parseColor(const wstring& text,unsigned& result) {
+    size_t i=!text.empty() && text.front()==L'#'?1:0;
+    if (text.size()!=i+6) return false;
+    unsigned color=0;
+    for (;i<text.size();++i) {
+        const auto c=text[i];
+        color*=16;
+        if (c>=L'0' && c<=L'9') color+=c-L'0';
+        else if (c>=L'a' && c<=L'f') color+=c-L'a'+10;
+        else if (c>=L'A' && c<=L'F') color+=c-L'A'+10;
+        else return false;
+    }
+    result=color;
+    return true;
+}
+void box(Graphics& g,RectF r,unsigned color,float radius,bool outline) {
+    GraphicsPath path;
+    float d=std::min({2*radius,r.Width,r.Height});
+    if (d<1) path.AddRectangle(r);
+    else {
+        path.AddArc(r.X,r.Y,d,d,180,90);
+        path.AddArc(r.GetRight()-d,r.Y,d,d,270,90);
+        path.AddArc(r.GetRight()-d,r.GetBottom()-d,d,d,0,90);
+        path.AddArc(r.X,r.GetBottom()-d,d,d,90,90);
+        path.CloseFigure();
+    }
+    if (outline) { Pen pen(rgb(color),1.6f); g.DrawPath(&pen,&path); }
+    else { SolidBrush brush(rgb(color)); g.FillPath(&brush,&path); }
+}
+void label(Graphics& g,const wstring& text,RectF r,float size,unsigned color,bool bold,bool center) {
+    if (text.empty() || r.Width<=0) return;
+    Font font(bold?L"Segoe UI Semibold":L"Segoe UI",size,FontStyleRegular,UnitPixel);
+    SolidBrush brush(rgb(color));
+    StringFormat format;
+    format.SetLineAlignment(StringAlignmentCenter);
+    format.SetAlignment(center?StringAlignmentCenter:StringAlignmentNear);
+    format.SetFormatFlags(StringFormatFlagsNoWrap);
+    format.SetTrimming(StringTrimmingEllipsisCharacter);
+    g.DrawString(text.c_str(),-1,&font,r,&format,&brush);
+}
+int iconZoom(const Appearance& style,const Tile& tile) {
+    const int zoom=std::min(tile.scale?tile.scale:style.zoom,zoomLimit(tile));
+    return showsContents(tile)?zoom*contentsPercent/iconPercent:zoom;
+}
+IconFit fitIcon(int zoom,unsigned width,unsigned height) {
+    if (!width || !height) width=height=1;
+    const double ratio=std::clamp(zoom,20,maxZoom)*iconPercent/(10000.0*std::max(width,height));
+    const double w=width*ratio,h=height*ratio;
+    return {static_cast<float>(w),static_cast<float>(h),
+            static_cast<int>(100*(1-w)),static_cast<int>(100*(1-h))};
+}
+static void tileCaption(Graphics& g,const wstring& title,float imageBottom,RectF tile,unsigned color) {
+    Font font(L"Segoe UI",12,FontStyleRegular,UnitPixel);
+    StringFormat format;
+    format.SetFormatFlags(StringFormatFlagsLineLimit);
+    format.SetTrimming(StringTrimmingEllipsisCharacter);
+    const float height=std::min(tile.Height-5,3*font.GetHeight(&g)+1);
+    RectF area(tile.X+7,tile.GetBottom()-height-4,tile.Width-12,height);
+    RectF measured;
+    g.MeasureString(title.c_str(),-1,&font,area,&format,&measured);
+    const float band=std::max(23.f,measured.Height+6);
+    if (imageBottom>tile.GetBottom()-band) {
+        SolidBrush shade(Color(150,0,0,0));
+        g.FillRectangle(&shade,RectF(tile.X,tile.GetBottom()-band,tile.Width,band));
+        color=0xffffff;
+    }
+    format.SetLineAlignment(StringAlignmentFar);
+    SolidBrush brush(rgb(color));
+    g.DrawString(title.c_str(),-1,&font,area,&format,&brush);
+}
+void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed) {
+    auto state=g.Save();
+    g.SetClip(r,CombineModeIntersect);
+    // A packaged app keeps the background it declares, unless the user chose a colour for the
+    // tile or asked for the general colour instead.
+    unsigned plate=0;
+    const bool own=t.opacity<0 && !replacesPlate(a,t) && appPlate(t.app,plate);
+    auto c=rgb(own?plate:t.opacity<0?a.tileColor:t.color);
+    int alpha=own?100:t.opacity<0?a.opacity:t.opacity;
+    SolidBrush fill(Color((BYTE)(alpha*255/100),c.GetR(),c.GetG(),c.GetB()));
+    g.FillRectangle(&fill,r);
+    if (hot) {SolidBrush light(Color(22,255,255,255));g.FillRectangle(&light,r);}
+    unsigned text=(alpha>60 && c.GetR()*299+c.GetG()*587+c.GetB()*114>156000)?0x11151c:0xffffff;
+    float w=r.Width,h=r.Height;
+    const auto sw=image?image->GetWidth():0,sh=image?image->GetHeight():0;
+    const auto fit=fitIcon(iconZoom(a,t),sw,sh);
+    const float iw=w*fit.width,ih=h*fit.height;
+    const float cx=r.X+w*(.5f+static_cast<float>(std::clamp(t.x,-fit.maxX,fit.maxX))*.005f);
+    const float cy=r.Y+h*(.5f+static_cast<float>(std::clamp(t.y,-fit.maxY,fit.maxY))*.005f);
+    if (sw && sh) {
+        const auto imageState=g.Save();
+        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        ImageAttributes edges;
+        edges.SetWrapMode(WrapModeTileFlipXY);
+        g.DrawImage(image.get(),RectF(cx-iw/2,cy-ih/2,iw,ih),0.f,0.f,
+                    static_cast<float>(sw),static_cast<float>(sh),UnitPixel,&edges);
+        g.Restore(imageState);
+    } else {
+        label(g,t.app.name.substr(0,1),{cx-iw/2,cy-ih/2,iw,ih},iw*.59f,text,true,true);
+    }
+    if (showsLabel(a,t)) tileCaption(g,t.title,cy+ih/2,r,text);
+    if (dimmed) { SolidBrush veil(Color(100,0,0,0)); g.FillRectangle(&veil,r); }
+    g.Restore(state);
+    if (hot) box(g,r,0xeeeeee,0,true);
+}
+
+// The picture is first reduced: a blur hides what the reduction loses, and the work no longer
+// depends on the size of the picture. Three averages over a few neighbours then come close to
+// a true, bell-shaped blur. At level 100 each point spreads over about a twelfth of the larger
+// side. Past an edge the last point repeats, so that the edges keep their colour.
+Picture blurred(const Picture& source,int level) {
+    if (!source || level<=0) return source;
+    const int w=static_cast<int>(source->GetWidth()),h=static_cast<int>(source->GetHeight());
+    if (w<=0 || h<=0) return source;
+    const double longest=std::max(w,h);
+    const double wanted=std::min(level,100)*.0004*longest; // Spread of a point, in points of the picture.
+    // Three averages over nine points spread a point by the square root of 20: a stronger blur
+    // works on a smaller picture.
+    const double reduction=std::max({1.,longest/800,wanted/std::sqrt(20.)});
+    // A weaker one averages over 2*reach+1 points, the next one on each side counting for a part
+    // ("fringe", in 256ths), so that each step of the level changes the spread. "variance" is
+    // that of one average, in points of the reduced picture.
+    const double variance=wanted*wanted/(reduction*reduction)/3;
+    int reach=0;
+    while (reach<4 && (reach+1)*(reach+2)<=variance*3) ++reach;
+    const int fringe=reach<4?static_cast<int>(std::lround(std::clamp((2*reach+1)*(variance-reach*(reach+1)/3.)/(2*((reach+1.)*(reach+1.)-variance)),0.,1.)*256)):0;
+    const int rw=std::max(1,static_cast<int>(std::lround(w/reduction))),rh=std::max(1,static_cast<int>(std::lround(h/reduction)));
+    auto result=std::make_shared<Bitmap>(rw,rh,PixelFormat32bppPARGB);
+    {
+        Graphics g(result.get());
+        g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        ImageAttributes edges;
+        edges.SetWrapMode(WrapModeTileFlipXY);
+        if (g.DrawImage(source.get(),Rect(0,0,rw,rh),0,0,w,h,UnitPixel,&edges)!=Ok) return source;
+    }
+    BitmapData data{};
+    const Rect all(0,0,rw,rh);
+    if (result->LockBits(&all,static_cast<UINT>(ImageLockModeRead)|static_cast<UINT>(ImageLockModeWrite),PixelFormat32bppPARGB,&data)!=Ok) return source;
+    std::vector<BYTE> line(static_cast<size_t>(std::max(rw,rh))*4);
+    // One average along a run of points, each of four bytes: a row, or a column.
+    struct Run {
+        BYTE* first;
+        int count;
+        ptrdiff_t step; // Bytes from a point to the next.
+    };
+    const auto average=[&line,reach,fringe](const Run& run) {
+        const auto [first,count,step]=run;
+        for (int i=0;i<count;++i) memcpy(&line[static_cast<size_t>(i)*4],first+i*step,4);
+        const auto at=[&line,count](int i,int channel) {return static_cast<int>(line[static_cast<size_t>(std::clamp(i,0,count-1))*4+static_cast<size_t>(channel)]);};
+        const int points=2*reach+1,weight=points*256+2*fringe;
+        for (int channel=0;channel<4;++channel) {
+            int sum=0;
+            for (int k=-reach;k<=reach;++k) sum+=at(k,channel);
+            for (int i=0;i<count;++i) {
+                const int total=sum*256+fringe*(at(i-reach-1,channel)+at(i+reach+1,channel));
+                first[i*step+channel]=static_cast<BYTE>((total+weight/2)/weight);
+                sum+=at(i+reach+1,channel)-at(i-reach,channel);
+            }
+        }
+    };
+    auto* const pixels=static_cast<BYTE*>(data.Scan0);
+    for (int pass=0;pass<3;++pass) {
+        for (int y=0;y<rh;++y) average({pixels+static_cast<ptrdiff_t>(y)*data.Stride,rw,4});
+        for (int x=0;x<rw;++x) average({pixels+static_cast<ptrdiff_t>(x)*4,rh,data.Stride});
+    }
+    result->UnlockBits(&data);
+    return result;
+}
+
+namespace {
+wstring field(HWND h,int id) {
+    auto item=GetDlgItem(h,id);
+    wstring text(GetWindowTextLengthW(item)+1,0);
+    text.resize(GetWindowTextW(item,text.data(),(int)text.size()));
+    return text;
+}
+wstring browseImage(HWND h) {
+    wchar_t file[32768]{};
+    OPENFILENAMEW p{sizeof(p)};
+    p.hwndOwner=h;
+    p.lpstrFile=file; p.nMaxFile=ARRAYSIZE(file);
+    // Pairs of null-terminated strings, closed by an empty one.
+    wstring filters;
+    const auto add=[&](const wstring& name,PCWSTR pattern) {
+        filters+=name;
+        filters.push_back(0);
+        filters+=pattern;
+        filters.push_back(0);
+    };
+    add(tr(L"Icons")+wstring(L" (*.ico)"),L"*.ico");
+    add(tr(L"Pictures")+wstring(L" (*.png, *.jpg, *.jpeg, *.bmp, *.gif)"),L"*.png;*.jpg;*.jpeg;*.bmp;*.gif");
+    add(tr(L"Icons and pictures"),L"*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif");
+    p.lpstrFilter=filters.c_str();
+    p.nFilterIndex=3;
+    p.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST|OFN_NODEREFERENCELINKS;
+    return GetOpenFileNameW(&p)?file:L"";
+}
+bool pick(HWND h,unsigned& color) {
+    static COLORREF custom[16]{};
+    CHOOSECOLORW cc{sizeof(cc)};
+    cc.hwndOwner=h; cc.lpCustColors=custom;
+    cc.Flags=CC_FULLOPEN|CC_RGBINIT;
+    cc.rgbResult=rgb(color).ToCOLORREF();
+    if (!ChooseColorW(&cc)) return false;
+    color=Color::MakeARGB(0,GetRValue(cc.rgbResult),GetGValue(cc.rgbResult),GetBValue(cc.rgbResult));
+    return true;
+}
+void slider(HWND h,int id,int value,int low=0,int high=100) {
+    SendDlgItemMessageW(h,id,TBM_SETRANGE,TRUE,MAKELONG(low,high));
+    SendDlgItemMessageW(h,id,TBM_SETPOS,TRUE,value);
+}
+int value(HWND h,int id) {return (int)SendDlgItemMessageW(h,id,TBM_GETPOS,0,0);}
+// The templates are in French, like every source text.
+BOOL CALLBACK translateWindow(HWND window,LPARAM) {
+    wchar_t text[128]{};
+    if (GetWindowTextW(window,text,ARRAYSIZE(text))) SetWindowTextW(window,tr(text));
+    return TRUE;
+}
+void translate(HWND dialog) {
+    translateWindow(dialog,0);
+    EnumChildWindows(dialog,translateWindow,0);
+}
+int sliderId(LPARAM control) {
+    return GetDlgCtrlID(reinterpret_cast<HWND>(control));
+}
+const DRAWITEMSTRUCT* drawItem(LPARAM item) {
+    return reinterpret_cast<const DRAWITEMSTRUCT*>(item);
+}
+void modes(HWND h,int mode,bool inherit) {
+    auto cb=GetDlgItem(h,VISIBILITY);
+    ComboBox_ResetContent(cb);
+    auto add=[&](PCWSTR text,Labels value) {
+        const int index=ComboBox_AddString(cb,text);
+        ComboBox_SetItemData(cb,index,value);
+        if (mode==value) ComboBox_SetCurSel(cb,index);
+    };
+    if (inherit) add(tr(L"General setting"),UseGlobal);
+    add(tr(L"Always"),Always);
+    add(tr(L"Never"),Never);
+}
+int selectedMode(HWND h) {
+    auto cb=GetDlgItem(h,VISIBILITY);
+    return static_cast<int>(ComboBox_GetItemData(cb,ComboBox_GetCurSel(cb)));
+}
+struct ColorField {
+    int hex=HEX_COLOR,swatch=COLORPICK,picker=EYEDROPPER,label=BACKGROUND_GROUP;
+    bool sampling=false,writingHex=false,valid=true;
+    unsigned sample=0;
+
+    bool owns(WPARAM id) const {
+        const int control=LOWORD(id);
+        return control==hex || control==swatch || control==picker;
+    }
+    void refresh(HWND h,PCWSTR caption) const {
+        SetDlgItemTextW(h,label,
+            sampling?tr(L"Click to pick · Esc cancels"):
+            valid?caption:tr(L"Enter a color as #RRGGBB"));
+        InvalidateRect(GetDlgItem(h,swatch),nullptr,FALSE);
+    }
+    void reset(HWND h,unsigned color) {
+        valid=true;
+        showHex(h,color);
+    }
+    void showHex(HWND h,unsigned color) {
+        wchar_t text[10]{};
+        swprintf_s(text,L"#%06X",color);
+        writingHex=true;
+        SetDlgItemTextW(h,hex,text);
+        writingHex=false;
+    }
+    // Read just the pixel under the pointer. Keep the preview stable so the
+    // user can sample its icon without changing the source during capture.
+    bool readPixel(HWND h) {
+        POINT p{};
+        if (!GetCursorPos(&p)) return false;
+        HDC screen=GetDC(nullptr);
+        if (!screen) return false;
+        const COLORREF pixel=GetPixel(screen,p.x,p.y);
+        ReleaseDC(nullptr,screen);
+        if (pixel==CLR_INVALID) return false;
+        const unsigned color=Color::MakeARGB(0,GetRValue(pixel),GetGValue(pixel),GetBValue(pixel));
+        if (sample!=color) {
+            sample=color;
+            showHex(h,color);
+            InvalidateRect(GetDlgItem(h,swatch),nullptr,FALSE);
+        }
+        return true;
+    }
+    enum class Change : std::uint8_t { Ignore, Refresh, Accept };
+    Change command(HWND h,WPARAM wp,unsigned& color) {
+        if (LOWORD(wp)==hex) {
+            if (writingHex) return Change::Ignore;
+            if (HIWORD(wp)==EN_KILLFOCUS && valid) showHex(h,color);
+            if (HIWORD(wp)!=EN_CHANGE) return Change::Ignore;
+            valid=parseColor(field(h,hex),color);
+            return valid?Change::Accept:Change::Refresh;
+        }
+        if (LOWORD(wp)==swatch) {
+            if (!pick(h,color)) return Change::Ignore;
+            reset(h,color);
+            return Change::Accept;
+        }
+        SetCapture(h);
+        if (GetCapture()!=h) return Change::Ignore;
+        sampling=true;
+        sample=color;
+        reset(h,color);
+        SetCursor(LoadCursorW(nullptr,IDC_CROSS));
+        return Change::Refresh;
+    }
+
+    // Only the click confirms the sample. While moving, the original
+    // wallpaper and tiles remain available as sources for the eyedropper.
+    enum class Capture : std::uint8_t { Skip, Handled, Cancel, Accept };
+    Capture capture(UINT m,HWND h,WPARAM wp,unsigned& color) {
+        bool accept=false;
+        switch (m) {
+        case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr,IDC_CROSS));return Capture::Handled;
+        case WM_MOUSEMOVE: readPixel(h);return Capture::Handled;
+        case WM_LBUTTONDOWN: accept=readPixel(h);break;
+        case WM_ACTIVATE: if (LOWORD(wp)!=WA_INACTIVE) return Capture::Skip;break;
+        case WM_RBUTTONDOWN: case WM_CAPTURECHANGED: case WM_CANCELMODE: case WM_CLOSE:break;
+        case WM_COMMAND: if (LOWORD(wp)!=IDCANCEL) return Capture::Handled;break;
+        default: return Capture::Skip;
+        }
+        sampling=false;
+        if (GetCapture()==h) ReleaseCapture();
+        SetCursor(LoadCursorW(nullptr,IDC_ARROW));
+        if (accept) color=sample;
+        showHex(h,color);
+        return accept?Capture::Accept:Capture::Cancel;
+    }
+};
+
+void drawColorButton(const DRAWITEMSTRUCT& d,unsigned color) {
+    auto r=d.rcItem;
+    const bool down=(d.itemState&ODS_SELECTED)!=0;
+    DrawFrameControl(d.hDC,&r,DFC_BUTTON,DFCS_BUTTONPUSH|(down?DFCS_PUSHED:0));
+    InflateRect(&r,-3,-3);
+    if (d.CtlID==COLORPICK || d.CtlID==TINT_CTL || d.CtlID==FOLDER_CTL) {
+        SetDCBrushColor(d.hDC,rgb(color).ToCOLORREF());
+        FillRect(d.hDC,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    } else {
+        Graphics g(d.hDC);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        const auto size=static_cast<float>(std::min(r.right-r.left,r.bottom-r.top));
+        const float shift=(down?1.f:0.f)-size/2;
+        g.TranslateTransform(static_cast<float>(r.left+r.right)/2+shift,static_cast<float>(r.top+r.bottom)/2+shift);
+        g.ScaleTransform(size/20,size/20);
+        const Color inkColor(Color::MakeARGB(255,32,36,41));
+        Pen pen(inkColor,1.4f);
+        const Point barrel[]={{11,6},{3,14},{2,18},{6,17},{14,9}};
+        g.DrawPolygon(&pen,barrel,ARRAYSIZE(barrel));
+        pen.SetWidth(2);
+        g.DrawLine(&pen,9,5,15,11);
+        pen.SetWidth(5);
+        pen.SetLineCap(LineCapRound,LineCapRound,DashCapFlat);
+        g.DrawLine(&pen,13,7,17,3);
+    }
+    if ((d.itemState&ODS_FOCUS) && !(d.itemState&ODS_NOFOCUSRECT)) DrawFocusRect(d.hDC,&r);
+}
+constexpr ColorField folderField{FOLDER_HEX,FOLDER_CTL,FOLDER_PICKER,FOLDER_LABEL};
+struct StyleEditor {
+    Appearance copy;
+    bool active=false;
+    StyleActions actions{};
+    vector<language::Choice> languages{};
+    ColorField tiles{},tint{TINT_HEX,TINT_CTL,TINT_PICKER,TINT_LABEL},folders=folderField;
+    vector<std::pair<HWND,int>> pages{}; // Each control of a tab, with the index of that tab.
+
+    // The resource lays the settings of each tab one band below those of the previous tab. Every
+    // control moves up to the page and remembers its tab. What stands under the tabs stays.
+    void arrangeTabs(HWND h) {
+        const auto tabs=GetDlgItem(h,STYLE_TABS);
+        for (const auto title:{tr(L"General"),tr(L"Layout"),tr(L"Tiles"),tr(L"Background")}) {
+            TCITEMW item{};
+            item.mask=TCIF_TEXT;
+            item.pszText=const_cast<PWSTR>(title);
+            TabCtrl_InsertItem(tabs,TabCtrl_GetItemCount(tabs),&item);
+        }
+        RECT band{0,0,0,300};
+        MapDialogRect(h,&band);
+        for (HWND control=GetWindow(h,GW_CHILD);control;control=GetWindow(control,GW_HWNDNEXT)) {
+            const int id=GetDlgCtrlID(control);
+            if (id==STYLE_TABS || id==STYLE_LINE || id==RESET_STYLE || id==IDOK || id==IDCANCEL) continue;
+            RECT r{};
+            GetWindowRect(control,&r);
+            MapWindowPoints(nullptr,h,reinterpret_cast<POINT*>(&r),2);
+            const int tab=r.top/band.bottom;
+            SetWindowPos(control,nullptr,r.left,r.top-tab*band.bottom,0,0,SWP_NOZORDER|SWP_NOSIZE|SWP_NOACTIVATE);
+            pages.emplace_back(control,tab);
+        }
+        showTab(0);
+    }
+    void showTab(int tab) const {
+        for (const auto& page:pages) ShowWindow(page.first,page.second==tab?SW_SHOWNA:SW_HIDE);
+    }
+
+    struct Choice {ColorField* field; unsigned* color;};
+    template<class Test> Choice choose(Test test) {
+        if (test(tiles)) return {&tiles,&copy.tileColor};
+        if (test(tint)) return {&tint,&copy.tint};
+        if (test(folders)) return {&folders,&copy.folderColor};
+        return {};
+    }
+    Choice sampling() {return choose([](const ColorField& f){return f.sampling;});}
+    Choice owner(WPARAM id) {return choose([id](const ColorField& f){return f.owns(id);});}
+    // Accepting a color or moving the slider detaches folders from the menu tint.
+    void accept(HWND h,const ColorField* source) {
+        if (source==&folders && copy.folderOpacity<0) copy.folderOpacity=copy.shade;
+        if (source==&tint) loadFolders(h);
+    }
+    void loadFolders(HWND h) {
+        if (copy.folderOpacity>=0) return;
+        slider(h,FOLDER_ALPHA,100-copy.shade);
+        copy.folderColor=copy.tint;
+        folders.reset(h,copy.folderColor);
+    }
+    void showStart(HWND h) const {
+        SetDlgItemTextW(h,ACTIVE_START,active?tr(L"Active menu: Tile in Start"):tr(L"Active menu: Windows"));
+        SetDlgItemTextW(h,LOGIN_START,actions.startsAtLogin()?tr(L"At sign-in: Tile in Start"):tr(L"At sign-in: Windows"));
+        SetDlgItemTextW(h,SWITCH_START,active?tr(L"Use the Windows menu"):tr(L"Turn on Tile in Start"));
+    }
+    void loadWallpaper(HWND h) const {
+        auto cb=GetDlgItem(h,USE_WALL);
+        ComboBox_ResetContent(cb);
+        ComboBox_AddString(cb,tr(L"Windows wallpaper"));
+        ComboBox_AddString(cb,tr(L"Solid color"));
+        ComboBox_AddString(cb,tr(L"Choose a picture…"));
+        if (!copy.image.empty()) ComboBox_AddString(cb,fs::path(copy.image).filename().c_str());
+        ComboBox_SetCurSel(cb,!copy.wallpaper?1:copy.image.empty()?0:3);
+    }
+    void loadLanguages(HWND h) {
+        const auto cb=GetDlgItem(h,LANGUAGE_CTL);
+        ComboBox_ResetContent(cb);
+        ComboBox_AddString(cb,tr(L"Windows language"));
+        ComboBox_SetCurSel(cb,0);
+        languages=language::choices();
+        for (const auto& choice:languages) {
+            const int index=ComboBox_AddString(cb,choice.name.c_str());
+            if (same(choice.tag,copy.language)) ComboBox_SetCurSel(cb,index);
+        }
+    }
+    void loadAnimation(HWND h) const {
+        const auto cb=GetDlgItem(h,ANIMATION_CTL);
+        ComboBox_ResetContent(cb);
+        // In the order of Animation.
+        ComboBox_AddString(cb,tr(L"Fade"));
+        ComboBox_AddString(cb,tr(L"Slide"));
+        ComboBox_AddString(cb,tr(L"Fade and slide"));
+        ComboBox_SetCurSel(cb,static_cast<int>(copy.animation));
+    }
+    void load(HWND h) {
+        loadLanguages(h);
+        loadAnimation(h);
+        auto cb=GetDlgItem(h,COLUMNS_CTL);
+        ComboBox_ResetContent(cb);
+        for (auto s : {L"3",L"4",L"5"}) ComboBox_AddString(cb,s);
+        ComboBox_SetCurSel(cb,copy.columns-3);
+        modes(h,copy.labels,false);
+        copy.zoom=std::clamp(copy.zoom,20,maxZoom);
+        slider(h,ZOOM,copy.zoom,20,maxZoom);
+        slider(h,ALPHA_CTL,100-copy.opacity);
+        slider(h,SHADE_CTL,copy.shade);
+        slider(h,BLUR_CTL,copy.blur);
+        tiles.reset(h,copy.tileColor);
+        tint.reset(h,copy.tint);
+        slider(h,FOLDER_ALPHA,100-folderFill(copy).opacity);
+        folders.reset(h,copy.folderColor);
+        loadFolders(h);
+        loadWallpaper(h);
+        CheckDlgButton(h,TRIM_STYLE,copy.trim?BST_CHECKED:BST_UNCHECKED);
+        CheckDlgButton(h,PLATE_STYLE,copy.replacePlate?BST_CHECKED:BST_UNCHECKED);
+        CheckDlgButton(h,SCROLL_VERTICAL,copy.scrollVertical?BST_CHECKED:BST_UNCHECKED);
+        CheckDlgButton(h,SCROLL_HORIZONTAL,copy.scrollHorizontal?BST_CHECKED:BST_UNCHECKED);
+    }
+    bool valid() const {return tiles.valid && tint.valid && folders.valid;}
+    void refresh(HWND h) const {
+        tiles.refresh(h,tr(L"Tile color"));
+        tint.refresh(h,tr(L"Menu tint"));
+        folders.refresh(h,tr(L"Open folders background"));
+        EnableWindow(GetDlgItem(h,IDOK),valid());
+        EnableWindow(GetDlgItem(h,DEFAULT_FOLDER),!folders.valid || copy.folderOpacity>=0);
+        SetDlgItemTextW(h,FOLDER_ALPHA_TEXT,(std::to_wstring(100-folderFill(copy).opacity)+L" %").c_str());
+        EnableWindow(GetDlgItem(h,SHADE_CTL),copy.wallpaper);
+        const Appearance defaults;
+        EnableWindow(GetDlgItem(h,DEFAULT_ZOOM),copy.zoom!=defaults.zoom);
+        EnableWindow(GetDlgItem(h,DEFAULT_BG),!tiles.valid || copy.tileColor!=defaults.tileColor ||
+                     copy.opacity!=defaults.opacity);
+        EnableWindow(GetDlgItem(h,RESET_TINT),!tint.valid || copy.tint!=defaults.tint || copy.shade!=defaults.shade);
+        SetDlgItemTextW(h,ALPHA_TEXT,(std::to_wstring(100-copy.opacity)+L" %").c_str());
+        SetDlgItemTextW(h,ZOOM_TEXT,(std::to_wstring(copy.zoom)+L" %").c_str());
+        SetDlgItemTextW(h,SHADE_TEXT,copy.wallpaper?(std::to_wstring(copy.shade)+L" %").c_str():L"—");
+        // The blur, like the tint, acts on a picture: a plain colour has none.
+        EnableWindow(GetDlgItem(h,BLUR_CTL),copy.wallpaper);
+        SetDlgItemTextW(h,BLUR_TEXT,copy.wallpaper?(std::to_wstring(copy.blur)+L" %").c_str():L"—");
+    }
+};
+INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
+    auto e=reinterpret_cast<StyleEditor*>(GetWindowLongPtrW(h,DWLP_USER));
+    if (m==WM_INITDIALOG) {
+        e=reinterpret_cast<StyleEditor*>(lp);
+        translate(h);
+        e->arrangeTabs(h);
+        for (int id:{HEX_COLOR,TINT_HEX,FOLDER_HEX}) {
+            centerEdit(GetDlgItem(h,id));
+            SendDlgItemMessageW(h,id,EM_SETLIMITTEXT,7,0);
+        }
+        e->load(h);
+        e->showStart(h);
+        SetWindowLongPtrW(h,DWLP_USER,lp);
+        e->refresh(h);
+        return TRUE;
+    }
+    if (!e) return FALSE;
+    if (m==WM_NOTIFY && lp) {
+        const auto note=reinterpret_cast<const NMHDR*>(lp);
+        if (note->idFrom!=STYLE_TABS || note->code!=TCN_SELCHANGE) return FALSE;
+        e->showTab(TabCtrl_GetCurSel(note->hwndFrom));
+        return TRUE;
+    }
+    auto& a=e->copy;
+    if (const auto choice=e->sampling(); choice.field) {
+        const auto result=choice.field->capture(m,h,wp,*choice.color);
+        if (result==ColorField::Capture::Accept || result==ColorField::Capture::Cancel) {
+            if (result==ColorField::Capture::Accept) e->accept(h,choice.field);
+            e->refresh(h);
+            if (result==ColorField::Capture::Accept) e->actions.preview(a);
+        }
+        if (result!=ColorField::Capture::Skip) return TRUE;
+    }
+    if (m==WM_DRAWITEM && lp) {
+        const auto choice=e->owner(wp);
+        if (!choice.field) return FALSE;
+        drawColorButton(*drawItem(lp),choice.field->sampling?choice.field->sample:*choice.color);
+        return TRUE;
+    }
+    if (m==WM_HSCROLL && lp) {
+        const int id=sliderId(lp);
+        switch(id) {
+        case ZOOM: a.zoom=value(h,id);break;
+        case ALPHA_CTL: a.opacity=100-value(h,id);break;
+        case SHADE_CTL: a.shade=value(h,id);e->loadFolders(h);break;
+        case BLUR_CTL: a.blur=value(h,id);break;
+        case FOLDER_ALPHA: a.folderOpacity=100-value(h,id);break;
+        default: return FALSE;
+        }
+    } else if (m==WM_COMMAND) {
+        const Appearance defaults;
+        switch (LOWORD(wp)) {
+        case HEX_COLOR: case COLORPICK: case EYEDROPPER:
+        case TINT_HEX: case TINT_CTL: case TINT_PICKER:
+        case FOLDER_HEX: case FOLDER_CTL: case FOLDER_PICKER: {
+            const auto choice=e->owner(wp);
+            if (!choice.field) return FALSE;
+            const auto result=choice.field->command(h,wp,*choice.color);
+            if (result==ColorField::Change::Ignore) return TRUE;
+            if (result==ColorField::Change::Refresh) {e->refresh(h);return TRUE;}
+            e->accept(h,choice.field);
+            break;
+        }
+        case LANGUAGE_CTL: {
+            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
+            // Applied when the settings are saved.
+            const int choice=ComboBox_GetCurSel(GetDlgItem(h,LANGUAGE_CTL));
+            a.language=choice>0?e->languages.at(choice-1).tag:wstring();
+            break;
+        }
+        case ANIMATION_CTL:
+            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
+            // Seen the next time the menu goes or comes.
+            a.animation=static_cast<Animation>(std::clamp(ComboBox_GetCurSel(GetDlgItem(h,ANIMATION_CTL)),0,2));
+            break;
+        case COLUMNS_CTL: case VISIBILITY: case USE_WALL:
+            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
+            if (LOWORD(wp)==COLUMNS_CTL) a.columns=3+ComboBox_GetCurSel(GetDlgItem(h,COLUMNS_CTL));
+            else if (LOWORD(wp)==VISIBILITY) a.labels=selectedMode(h);
+            else {
+                const int choice=ComboBox_GetCurSel(GetDlgItem(h,USE_WALL));
+                if (choice==2) {PostMessageW(h,WM_COMMAND,BROWSE,0);return TRUE;}
+                if (choice==0 && !a.image.empty()) {
+                    a.image.clear();
+                    ComboBox_DeleteString(GetDlgItem(h,USE_WALL),3);
+                }
+                a.wallpaper=choice!=1;
+            }
+            break;
+        case BROWSE: {
+            auto path=browseImage(h);
+            if (!path.empty()) {a.image=std::move(path);a.wallpaper=true;}
+            e->loadWallpaper(h);
+            break;
+        }
+        case DEFAULT_BG:
+            a.tileColor=defaults.tileColor;a.opacity=defaults.opacity;
+            e->tiles.reset(h,a.tileColor);
+            slider(h,ALPHA_CTL,100-a.opacity);
+            break;
+        case RESET_TINT:
+            a.tint=defaults.tint;a.shade=defaults.shade;
+            e->tint.reset(h,a.tint);
+            slider(h,SHADE_CTL,a.shade);
+            e->loadFolders(h);
+            break;
+        case DEFAULT_FOLDER:
+            a.folderOpacity=-1;
+            e->loadFolders(h);
+            break;
+        case DEFAULT_ZOOM:
+            a.zoom=defaults.zoom;slider(h,ZOOM,a.zoom,20,maxZoom);break;
+        case TRIM_STYLE:
+            a.trim=IsDlgButtonChecked(h,TRIM_STYLE)==BST_CHECKED;break;
+        case PLATE_STYLE:
+            a.replacePlate=IsDlgButtonChecked(h,PLATE_STYLE)==BST_CHECKED;break;
+        case SCROLL_VERTICAL:
+            a.scrollVertical=IsDlgButtonChecked(h,SCROLL_VERTICAL)==BST_CHECKED;break;
+        case SCROLL_HORIZONTAL:
+            a.scrollHorizontal=IsDlgButtonChecked(h,SCROLL_HORIZONTAL)==BST_CHECKED;break;
+        case RESET_STYLE: a=defaults;e->load(h);break;
+        case SWITCH_START:
+            e->active=e->actions.switchStart();
+            e->showStart(h);
+            return TRUE;
+        case IDOK: case IDCANCEL:
+            if (LOWORD(wp)==IDOK && !e->valid()) return TRUE;
+            DestroyWindow(h);
+            e->actions.finish(LOWORD(wp)==IDOK);
+            return TRUE;
+        default:return FALSE;
+        }
+    } else return FALSE;
+    e->refresh(h);
+    e->actions.preview(a);
+    return TRUE;
+}
+struct Editor {
+    Tile copy;
+    Picture pic;
+    const Appearance& style;
+    PreviewTile preview=nullptr;
+    Picture contents{};
+    ColorField color{},panel=folderField;
+    int titleRows=1;
+    // For a shortcut whose icon was replaced outside this program: its target and that icon.
+    wstring original{},replacement{};
+    bool plated=false; // The application declares a background of its own.
+
+    // The icon the tile had before anyone changed it.
+    bool defaultIcon() const {
+        return original.empty()?copy.image.empty():same(copy.image,original) && !copy.imageIndex;
+    }
+
+    void loadPicture() {
+        pic=picture(copy,iconTrim(style,copy));
+        if (!pic && copy.folder()) pic=contents;
+    }
+
+    void fitTitle(HWND h) {
+        const auto title=GetDlgItem(h,TITLE);
+        const int rows=std::clamp(Edit_GetLineCount(title),1,3);
+        if (rows==titleRows) return;
+        RECT unit{0,0,0,9};
+        MapDialogRect(h,&unit);
+        const int delta=(rows-titleRows)*unit.bottom;
+        titleRows=rows;
+        grow(title,delta);
+        for (int id:folderControls) lower(GetDlgItem(h,id),delta);
+        lowerButtons(h,delta);
+    }
+    static constexpr int folderControls[]={FOLDER_LINE,FOLDER_LABEL,FOLDER_HEX,FOLDER_CTL,FOLDER_PICKER,
+        DEFAULT_FOLDER,FOLDER_ALPHA_LABEL,FOLDER_ALPHA_TEXT,FOLDER_ALPHA};
+    static void grow(HWND window,int delta) {
+        RECT r{};
+        GetWindowRect(window,&r);
+        SetWindowPos(window,nullptr,0,0,r.right-r.left,r.bottom-r.top+delta,
+                     SWP_NOZORDER|SWP_NOMOVE|SWP_NOACTIVATE);
+    }
+    static void lower(HWND control,int delta) {
+        RECT r{};
+        GetWindowRect(control,&r);
+        MapWindowPoints(nullptr,GetParent(control),reinterpret_cast<POINT*>(&r),2);
+        SetWindowPos(control,nullptr,r.left,r.top+delta,0,0,SWP_NOZORDER|SWP_NOSIZE|SWP_NOACTIVATE);
+    }
+    static void lowerButtons(HWND h,int delta) {
+        grow(h,delta);
+        for (int id:{RESET_TILE,IDOK,IDCANCEL}) lower(GetDlgItem(h,id),delta);
+    }
+    static void showFolderControls(HWND h) {
+        RECT unit{0,0,0,41};
+        MapDialogRect(h,&unit);
+        lowerButtons(h,unit.bottom);
+        for (int id:folderControls) ShowWindow(GetDlgItem(h,id),SW_SHOWNA);
+    }
+
+    void showImageName(HWND h) const {
+        const auto name=defaultIcon()?wstring():fs::path(copy.image.empty()?replacement:copy.image).filename().wstring();
+        SetDlgItemTextW(h,IMAGEPATH,!name.empty()?name.c_str():
+                        copy.folder()?tr(L"Folder contents"):tr(L"App icon"));
+    }
+    // The layout and the global settings store opacity. Only this slider
+    // presents the complementary value, transparency.
+    void loadTransparency(HWND h) const {
+        slider(h,ALPHA_CTL,100-(copy.opacity<0?style.opacity:copy.opacity));
+    }
+    void load(HWND h) {
+        modes(h,copy.labels,true);
+        if (copy.opacity<0) copy.color=style.tileColor;
+        loadTransparency(h);
+        if (copy.scale) copy.scale=std::clamp(copy.scale,20,maxZoom);
+        fitZoom(h);
+        showImageName(h);
+        SetDlgItemTextW(h,TITLE,copy.title.c_str());
+        fitTitle(h);
+        color.reset(h,copy.color);
+        loadPanel(h);
+    }
+    void loadPanel(HWND h) {
+        const auto fill=folderFill(style,copy);
+        copy.folderColor=fill.color;
+        slider(h,FOLDER_ALPHA,100-fill.opacity);
+        panel.reset(h,fill.color);
+    }
+    // The range depends on whether a folder shows an image or its contents.
+    void fitZoom(HWND h) {
+        slider(h,ZOOM,copy.scale?copy.scale:style.zoom,20,zoomLimit(copy));
+        fitPosition(h);
+    }
+    void fitPosition(HWND h) {
+        const auto fit=fitIcon(iconZoom(style,copy),pic?pic->GetWidth():0,pic?pic->GetHeight():0);
+        copy.x=std::clamp(copy.x,-fit.maxX,fit.maxX);
+        copy.y=std::clamp(copy.y,-fit.maxY,fit.maxY);
+        slider(h,XPOS,copy.x,-fit.maxX,fit.maxX);
+        slider(h,YPOS,copy.y,-fit.maxY,fit.maxY);
+        EnableWindow(GetDlgItem(h,XPOS),fit.maxX>0);
+        EnableWindow(GetDlgItem(h,YPOS),fit.maxY>0);
+    }
+    void refreshControls(HWND h) const {
+        EnableWindow(GetDlgItem(h,DEFAULT_BG),copy.opacity>=0 || !color.valid);
+        EnableWindow(GetDlgItem(h,DEFAULT_ZOOM),copy.scale!=0);
+        CheckDlgButton(h,TRIM_TILE,copy.trim==UseGlobal?BST_INDETERMINATE:copy.trim?BST_CHECKED:BST_UNCHECKED);
+        CheckDlgButton(h,PLATE_TILE,copy.replacePlate==UseGlobal?BST_INDETERMINATE:copy.replacePlate?BST_CHECKED:BST_UNCHECKED);
+        EnableWindow(GetDlgItem(h,PLATE_TILE),plated);
+        EnableWindow(GetDlgItem(h,RESETICON),!defaultIcon());
+        EnableWindow(GetDlgItem(h,IDOK),color.valid && panel.valid);
+        color.refresh(h,tr(L"Background color"));
+        panel.refresh(h,tr(L"Open folder background"));
+        EnableWindow(GetDlgItem(h,DEFAULT_FOLDER),copy.folderOpacity>=0 || !panel.valid);
+        SetDlgItemTextW(h,FOLDER_ALPHA_TEXT,(std::to_wstring(value(h,FOLDER_ALPHA))+L" %").c_str());
+        SetDlgItemTextW(h,ALPHA_TEXT,(std::to_wstring(value(h,ALPHA_CTL))+L" %").c_str());
+        SetDlgItemTextW(h,ZOOM_TEXT,(std::to_wstring(value(h,ZOOM))+L" %").c_str());
+        InvalidateRect(GetDlgItem(h,PREVIEW),nullptr,FALSE);
+    }
+    void useCustomColor() {
+        // A custom background stores both RGB and the current opacity.
+        if (copy.opacity<0) copy.opacity=style.opacity;
+    }
+    void useCustomPanel() {
+        if (copy.folderOpacity<0) copy.folderOpacity=folderFill(style).opacity;
+    }
+};
+
+INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
+    // The modal editor runs its own message loop.
+    if (m==WM_SYSCOMMAND && (wp&0xfff0u)==SC_CLOSE && GetKeyState(VK_F4)<0) return TRUE;
+    auto e=reinterpret_cast<Editor*>(GetWindowLongPtrW(h,DWLP_USER));
+    if (m==WM_INITDIALOG) {
+        e=reinterpret_cast<Editor*>(lp);
+        translate(h);
+        centerEdit(GetDlgItem(h,HEX_COLOR));
+        centerEdit(GetDlgItem(h,TITLE));
+        SendDlgItemMessageW(h,HEX_COLOR,EM_SETLIMITTEXT,7,0);
+        centerEdit(GetDlgItem(h,FOLDER_HEX));
+        SendDlgItemMessageW(h,FOLDER_HEX,EM_SETLIMITTEXT,7,0);
+        if (e->copy.folder()) {
+            SetWindowTextW(h,tr(L"Customize folder"));
+            Editor::showFolderControls(h);
+        }
+        e->load(h);
+        SetWindowLongPtrW(h,DWLP_USER,lp);
+        e->refreshControls(h);
+        return TRUE;
+    }
+    if (!e) return FALSE;
+    auto& t=e->copy;
+    if (e->color.sampling || e->panel.sampling) {
+        const bool opened=e->panel.sampling;
+        const auto result=opened?e->panel.capture(m,h,wp,t.folderColor):e->color.capture(m,h,wp,t.color);
+        if (result==ColorField::Capture::Accept || result==ColorField::Capture::Cancel) {
+            if (result==ColorField::Capture::Accept) {
+                if (opened) e->useCustomPanel();
+                else e->useCustomColor();
+            }
+            e->refreshControls(h);
+            if (e->preview) e->preview(t,e->pic);
+        }
+        if (result!=ColorField::Capture::Skip) return TRUE;
+    }
+    if (m==WM_SETCURSOR && (wp==reinterpret_cast<WPARAM>(GetDlgItem(h,PREVIEW)) ||
+                            wp==reinterpret_cast<WPARAM>(GetDlgItem(h,IMAGEPATH)))) {
+        SetCursor(LoadCursorW(nullptr,IDC_HAND));
+        return TRUE;
+    }
+    const auto* drawing=m==WM_DRAWITEM?drawItem(lp):nullptr;
+    if (drawing && wp==IMAGEPATH) {
+        const auto& d=*drawing;
+        auto r=d.rcItem;
+        FillRect(d.hDC,&r,GetSysColorBrush(COLOR_3DFACE));
+        const auto name=field(h,IMAGEPATH);
+        constexpr UINT flags=DT_CENTER|DT_WORDBREAK|DT_EDITCONTROL|DT_NOPREFIX;
+        auto bounds=r;
+        const int height=DrawTextW(d.hDC,name.c_str(),-1,&bounds,flags|DT_CALCRECT);
+        r.top+=std::max(0L,(r.bottom-r.top-height)/2);
+        SetBkMode(d.hDC,TRANSPARENT);
+        DrawTextW(d.hDC,name.c_str(),-1,&r,flags|DT_END_ELLIPSIS);
+        return TRUE;
+    }
+    if (drawing && (wp==COLORPICK || wp==EYEDROPPER)) {
+        drawColorButton(*drawing,e->color.sampling?e->color.sample:t.color);
+        return TRUE;
+    }
+    if (drawing && e->panel.owns(wp)) {
+        drawColorButton(*drawing,e->panel.sampling?e->panel.sample:t.folderColor);
+        return TRUE;
+    }
+    if (drawing && wp==PREVIEW) {
+        const auto* d=drawing;
+        Graphics g(d->hDC);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+        g.Clear(rgb(background));
+        float sx=(float)d->rcItem.right,sy=(float)d->rcItem.bottom;
+        float scale=std::min(sx,sy)/150.f;
+        g.ScaleTransform(scale,scale);
+        drawTile(g,e->style,t,e->pic,{(sx/scale-124)/2,(sy/scale-124)/2,124,124});
+        return TRUE;
+    }
+    if (m==WM_HSCROLL && lp) {
+        const int id=sliderId(lp);
+        switch (id) {
+        case ZOOM:t.scale=value(h,id);e->fitPosition(h);break;
+        case ALPHA_CTL:t.opacity=100-value(h,id);break;
+        case FOLDER_ALPHA:t.folderOpacity=100-value(h,id);break;
+        case XPOS:t.x=value(h,id);break;
+        case YPOS:t.y=value(h,id);break;
+        default:return FALSE;
+        }
+    } else if (m==WM_COMMAND) {
+        switch (LOWORD(wp)) {
+        case IDOK:
+            if (e->color.valid && e->panel.valid) EndDialog(h,IDOK);
+            return TRUE;
+        case IDCANCEL: EndDialog(h,IDCANCEL);return TRUE;
+        case RESET_TILE: {
+            Tile initial{t.app,t.app.name,{}};
+            initial.children=std::move(t.children);
+            initial.sections=std::move(t.sections);
+            initial.newRow=t.newRow;
+            t=std::move(initial);
+            e->loadPicture();
+            e->load(h);
+            break;
+        }
+        case TITLE:
+            if (HIWORD(wp)!=EN_CHANGE) return FALSE;
+            t.title=field(h,TITLE);
+            e->fitTitle(h);
+            break;
+        case VISIBILITY:
+            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
+            t.labels=selectedMode(h);
+            break;
+        case HEX_COLOR: case COLORPICK: case EYEDROPPER: {
+            const auto result=e->color.command(h,wp,t.color);
+            if (result==ColorField::Change::Ignore) return TRUE;
+            if (result==ColorField::Change::Accept) e->useCustomColor();
+            break;
+        }
+        case FOLDER_HEX: case FOLDER_CTL: case FOLDER_PICKER: {
+            const auto result=e->panel.command(h,wp,t.folderColor);
+            if (result==ColorField::Change::Ignore) return TRUE;
+            if (result==ColorField::Change::Accept) e->useCustomPanel();
+            break;
+        }
+        case DEFAULT_FOLDER:
+            t.folderOpacity=-1;
+            e->loadPanel(h);
+            break;
+        case DEFAULT_BG:
+            t.opacity=-1;
+            t.color=e->style.tileColor;
+            e->loadTransparency(h);
+            e->color.reset(h,t.color);
+            break;
+        case DEFAULT_ZOOM:
+            t.scale=0;
+            e->fitZoom(h);
+            break;
+        case TRIM_TILE: {
+            const auto st=IsDlgButtonChecked(h,TRIM_TILE);
+            t.trim=st==BST_CHECKED?1:st==BST_INDETERMINATE?int{UseGlobal}:0;
+            e->loadPicture();
+            e->fitZoom(h);
+            break;
+        }
+        case PLATE_TILE: {
+            const auto st=IsDlgButtonChecked(h,PLATE_TILE);
+            t.replacePlate=st==BST_CHECKED?1:st==BST_INDETERMINATE?int{UseGlobal}:0;
+            break;
+        }
+        case PREVIEW: case IMAGEPATH: case RESETICON: {
+            if (LOWORD(wp)==RESETICON) {t.image=e->original;t.imageIndex=0;}
+            else {
+                if (HIWORD(wp)!=STN_DBLCLK) return FALSE;
+                // The picker opens on the icon in use: the chosen image, or the program's own icon.
+                // A target without icons of its own, such as a script, has nothing to open on.
+                auto file=e->defaultIcon() && !e->original.empty()?wstring():t.image;
+                int index=file.empty()?0:t.imageIndex;
+                const bool native=t.image.empty() && nativeIcon(t.app,file,index);
+                const auto before=file;
+                const int beforeIndex=index;
+                if (!chooseIcon(h,tr(L"Icon — {0}",t.title.empty()?t.app.name:t.title),file,index)) return TRUE;
+                // Confirming the program's own icon changes nothing: the tile keeps following it.
+                if (native && same(file,before) && index==beforeIndex) return TRUE;
+                t.image=std::move(file);
+                t.imageIndex=index;
+            }
+            e->loadPicture();
+            e->fitZoom(h);
+            e->showImageName(h);
+            break;
+        }
+        default: return FALSE;
+        }
+    } else return FALSE;
+    e->refreshControls(h);
+    if (e->preview) e->preview(t,e->pic);
+    return TRUE;
+}
+}
+HWND editAppearance(const Appearance& a,bool active,const StyleActions& actions) {
+    // The single modeless settings window outlives this call.
+    static StyleEditor data{};
+    data={a,active,actions};
+    return CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(ID_STYLE),nullptr,appearance,(LPARAM)&data);
+}
+bool editTile(HWND parent,Tile& t,const Appearance& a,PreviewTile preview,const Picture& contents) {
+    Editor data{t,{},a,preview,contents};
+    int index=0;
+    if (!t.folder() && replacedIcon(t.app,data.original)) nativeIcon(t.app,data.replacement,index);
+    data.loadPicture();
+    unsigned plate=0;
+    data.plated=!t.folder() && appPlate(t.app,plate);
+    if (DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(ID_EDIT),parent,editor,(LPARAM)&data)!=IDOK) return false;
+    t=std::move(data.copy);
+    return true;
+}
+}

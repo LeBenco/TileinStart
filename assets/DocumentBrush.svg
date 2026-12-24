@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Document et pinceau</title>
+  <g fill="none" stroke="currentColor" stroke-width="20.2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M690 400V354.2L602 266.2H334V758H690V489M602 266.2V354.2H690"/>
+    <path d="M548 556Q576 513 605 482C644 438 742 354 802 305C821 290 841 310 826 330C778 390 699 485 650 528Q617 556 577 583ZM605 482L650 528"/>
+    <path d="M548 556C519 556 495 572 486 605Q476 641 447.5 651C511 671 578 640 577 583"/>
+    <path fill="currentColor" stroke="none" d="M447.5 651Q478 640 487 594C499 635 534 598 548 636Q507 666 447.5 651Z"/>
+  </g>
+</svg>

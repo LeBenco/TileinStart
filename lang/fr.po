@@ -1,0 +1,509 @@
+# French translation of Tile in Start.
+#
+# Gettext PO file: edit it with Poedit or any text editor, and save it as UTF-8.
+# Change msgstr only. msgid is the English source text.
+# For a new language, copy this file as <language tag>.po (de.po, pt-BR.po),
+# set Language below and translate each msgstr. Untranslated texts stay in English.
+msgid ""
+msgstr ""
+"Project-Id-Version: Tile in Start\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#. Menu
+msgid "All apps"
+msgstr "Toutes les applications"
+
+msgid "App index"
+msgstr "Index des applications"
+
+msgid "List"
+msgstr "Liste"
+
+msgid "A–Z"
+msgstr "A–Z"
+
+msgid "Loading apps…"
+msgstr "Lecture des applications…"
+
+msgid "No apps available. Press F5 to try again."
+msgstr "Aucune application disponible. Réessayez avec F5."
+
+msgid "Apps and settings"
+msgstr "Applications et paramètres"
+
+msgid "General"
+msgstr "Général"
+
+msgid "Layout"
+msgstr "Disposition"
+
+msgid "Vertical scrolling"
+msgstr "Défilement vertical"
+
+msgid "Horizontal scrolling"
+msgstr "Défilement horizontal"
+
+msgid "Tiles"
+msgstr "Tuiles"
+
+msgid "Background"
+msgstr "Arrière-plan"
+
+msgid "Command"
+msgstr "Commande"
+
+msgid "Setting"
+msgstr "Paramètre"
+
+msgid "No apps found"
+msgstr "Aucune application trouvée"
+
+msgid "Looking for apps…"
+msgstr "Recherche des applications…"
+
+msgid "App list unavailable. Press F5 to try again."
+msgstr "Catalogue indisponible. Réessayer avec F5."
+
+msgid "No tiles"
+msgstr "Aucune tuile"
+
+msgid "Open All apps or start typing, then right-click an app to pin it."
+msgstr "Ouvrez Toutes les applications ou commencez à taper, puis épinglez une application par clic droit."
+
+msgid "Importing Windows tiles…"
+msgstr "Import des tuiles Windows…"
+
+msgid "Could not import the tiles"
+msgstr "Impossible d’importer les tuiles"
+
+msgid "Your apps will appear here."
+msgstr "Vos applications apparaîtront ici."
+
+msgid "Press F5 to try again, or add a tile."
+msgstr "Réessayez avec F5 ou ajoutez une tuile."
+
+msgid "Enter a name that is not already in use."
+msgstr "Choisissez un nom non vide et unique."
+
+msgid "Start button unavailable"
+msgstr "Bouton Démarrer indisponible"
+
+msgid "Windows key unavailable"
+msgstr "Touche Windows indisponible"
+
+msgid "Unable to read the pins"
+msgstr "Lecture impossible"
+
+msgid "Reading canceled"
+msgstr "Lecture annulée"
+
+msgid "Windows pins unavailable"
+msgstr "Épingles Windows indisponibles"
+
+#. Group names given by the program. "Nouveau groupe" may be followed by a number.
+msgid "Pinned"
+msgstr "Épinglées"
+
+msgid "New"
+msgstr "Nouveautés"
+
+msgid "New group"
+msgstr "Nouveau groupe"
+
+msgid "Untitled"
+msgstr "Sans titre"
+
+#. Side bar
+msgid "Refresh pins"
+msgstr "Actualiser les épingles"
+
+msgid "Tile in Start settings"
+msgstr "Réglages de Tile in Start"
+
+msgid "Windows settings"
+msgstr "Paramètres Windows"
+
+msgid "Documents"
+msgstr "Documents"
+
+msgid "Pictures"
+msgstr "Images"
+
+msgid "User"
+msgstr "Utilisateur"
+
+msgid "Power"
+msgstr "Marche/Arrêt"
+
+#. Power and account menus
+msgid "Sleep"
+msgstr "Mettre en veille"
+
+msgid "Hibernate"
+msgstr "Mettre en veille prolongée"
+
+msgid "Shut down"
+msgstr "Arrêter"
+
+msgid "Restart"
+msgstr "Redémarrer"
+
+msgid "Update and shut down"
+msgstr "Mettre à jour et arrêter"
+
+msgid "Update and restart"
+msgstr "Mettre à jour et redémarrer"
+
+msgid "Manage my account"
+msgstr "Gérer mon compte"
+
+msgid "Lock"
+msgstr "Verrouiller la session"
+
+msgid "Switch user"
+msgstr "Changer d’utilisateur"
+
+msgid "Sign out"
+msgstr "Se déconnecter"
+
+msgid "No power commands are available for this account."
+msgstr "Aucune commande d’alimentation n’est disponible pour ce compte."
+
+#. Context menus. \t separates the text from its keyboard shortcut.
+msgid "Open folder"
+msgstr "Ouvrir le dossier"
+
+msgid "Customize…\tF2"
+msgstr "Personnaliser…\tF2"
+
+msgid "Customize\tF2"
+msgstr "Personnaliser\tF2"
+
+msgid "Customize tile…"
+msgstr "Personnaliser la tuile…"
+
+msgid "Remove tile\tDel"
+msgstr "Retirer la tuile\tSuppr"
+
+msgid "Move all tiles out of the folder"
+msgstr "Sortir toutes les tuiles du dossier"
+
+msgid "Refresh pins\tF5"
+msgstr "Actualiser les épingles\tF5"
+
+msgid "Tile in Start settings…"
+msgstr "Réglages de Tile in Start…"
+
+msgid "Pin to Start"
+msgstr "Épingler au menu Démarrer"
+
+msgid "Unpin from Start"
+msgstr "Désépingler du menu Démarrer"
+
+msgid "Open file location"
+msgstr "Ouvrir l’emplacement du fichier"
+
+msgid "Show in Applications"
+msgstr "Afficher dans Applications"
+
+#. Messages. {0} is replaced by an error code.
+msgid "Unable to write layout.json. Your changes are kept in memory only."
+msgstr "Écriture de layout.json impossible. Les modifications restent en mémoire."
+
+msgid "The menu was changed for this session only. Unable to change what starts when you sign in."
+msgstr "Le menu a changé pour cette session uniquement. Impossible de modifier le lancement à l’ouverture de session."
+
+msgid "Unable to open the settings."
+msgstr "Ouverture des réglages impossible."
+
+msgid "Windows could not perform this action. Code {0}."
+msgstr "Windows n’a pas pu exécuter cette action. Code {0}."
+
+msgid "Unable to open Windows settings."
+msgstr "Impossible d’ouvrir les paramètres Windows."
+
+msgid "Windows could not start this app."
+msgstr "Windows n’a pas pu lancer cette application."
+
+msgid "The layout is inaccessible or invalid. The file was left untouched."
+msgstr "Disposition inaccessible ou invalide. Fichier préservé."
+
+msgid "Show in File Explorer"
+msgstr "Afficher dans l’Explorateur"
+
+msgid "Windows did not run this command."
+msgstr "Windows n’a pas exécuté cette commande."
+
+msgid "Unable to select the app in File Explorer."
+msgstr "Impossible de sélectionner l’application dans l’Explorateur."
+
+#. Settings and tile editor. Keep these texts short: the controls have a fixed width.
+msgid "Icons"
+msgstr "Icônes"
+
+msgid "Icons and pictures"
+msgstr "Icônes et images"
+
+msgid "General setting"
+msgstr "Réglage général"
+
+msgid "Always"
+msgstr "Toujours"
+
+msgid "Never"
+msgstr "Jamais"
+
+msgid "Click to pick · Esc cancels"
+msgstr "Cliquez pour prélever · Échap annule"
+
+msgid "Enter a color as #RRGGBB"
+msgstr "Couleur attendue au format #RRGGBB"
+
+msgid "Active menu: Tile in Start"
+msgstr "Menu actif : Tile in Start"
+
+msgid "Active menu: Windows"
+msgstr "Menu actif : Windows"
+
+msgid "At sign-in: Tile in Start"
+msgstr "À la connexion : Tile in Start"
+
+msgid "At sign-in: Windows"
+msgstr "À la connexion : Windows"
+
+msgid "Use the Windows menu"
+msgstr "Utiliser le menu Windows"
+
+msgid "Turn on Tile in Start"
+msgstr "Activer Tile in Start"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Windows language"
+msgstr "Langue de Windows"
+
+msgid "Menu animation"
+msgstr "Animation du menu"
+
+msgid "Fade"
+msgstr "Fondu"
+
+msgid "Slide"
+msgstr "Glissement"
+
+msgid "Fade and slide"
+msgstr "Fondu et glissement"
+
+msgid "Windows wallpaper"
+msgstr "Fond d’écran Windows"
+
+msgid "Solid color"
+msgstr "Couleur unie"
+
+msgid "Choose a picture…"
+msgstr "Choisir une image…"
+
+msgid "Folder contents"
+msgstr "Contenu du dossier"
+
+msgid "App icon"
+msgstr "Icône de l’application"
+
+msgid "Customize tile"
+msgstr "Personnaliser la tuile"
+
+msgid "Customize folder"
+msgstr "Personnaliser le dossier"
+
+msgid "Horizontal position"
+msgstr "Position horizontale"
+
+msgid "Vertical position"
+msgstr "Position verticale"
+
+msgid "Background color"
+msgstr "Couleur de fond"
+
+msgid "Choose the color"
+msgstr "Choisir la couleur"
+
+msgid "Color picker"
+msgstr "Pipette"
+
+msgid "Default"
+msgstr "Par défaut"
+
+msgid "Trim margin"
+msgstr "Rogner la marge"
+
+msgid "Trim icon margins"
+msgstr "Rogner la marge des icônes"
+
+msgid "Replace the declared background"
+msgstr "Remplacer le fond déclaré"
+
+msgid "Replace declared backgrounds"
+msgstr "Remplacer les fonds déclarés"
+
+msgid "Transparency"
+msgstr "Transparence"
+
+msgid "Reset"
+msgstr "Réinitialiser"
+
+msgid "Double-click to change the picture"
+msgstr "Double-cliquez pour changer l’image"
+
+msgid "Zoom"
+msgstr "Zoom"
+
+msgid "Label text"
+msgstr "Texte du libellé"
+
+msgid "Show label"
+msgstr "Afficher le libellé"
+
+msgid "Open folder background"
+msgstr "Fond du dossier ouvert"
+
+msgid "Choose the open folder background"
+msgstr "Choisir le fond du dossier ouvert"
+
+msgid "Open folder color picker"
+msgstr "Pipette du dossier ouvert"
+
+msgid "Open folder transparency"
+msgstr "Transparence du dossier ouvert"
+
+msgid "Restore general settings"
+msgstr "Rétablir les réglages généraux"
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Tiles per row in a group"
+msgstr "Tuiles par ligne dans un groupe"
+
+msgid "Show labels"
+msgstr "Afficher les libellés"
+
+msgid "Tile color"
+msgstr "Couleur des tuiles"
+
+msgid "Choose the tile color"
+msgstr "Choisir la couleur des tuiles"
+
+msgid "Tile color picker"
+msgstr "Pipette des tuiles"
+
+msgid "Menu tint"
+msgstr "Teinte du menu"
+
+msgid "Choose the menu tint"
+msgstr "Choisir la teinte du menu"
+
+msgid "Menu tint picker"
+msgstr "Pipette du menu"
+
+msgid "Tile transparency"
+msgstr "Transparence des tuiles"
+
+msgid "Icon zoom"
+msgstr "Zoom des icônes"
+
+msgid "Menu background"
+msgstr "Arrière-plan du menu"
+
+msgid "Tint strength"
+msgstr "Intensité de la teinte"
+
+msgid "Open folders background"
+msgstr "Fond des dossiers ouverts"
+
+msgid "Choose the background of open folders"
+msgstr "Choisir le fond des dossiers ouverts"
+
+msgid "Color picker for open folders"
+msgstr "Pipette des dossiers ouverts"
+
+msgid "Open folders transparency"
+msgstr "Transparence des dossiers ouverts"
+
+msgid "Background image blur"
+msgstr "Flou de l’image de fond"
+
+msgid "Restore defaults"
+msgstr "Rétablir les valeurs par défaut"
+
+msgid "Icon — {0}"
+msgstr "Icône — {0}"
+
+msgid "Image or icon"
+msgstr "Image ou icône"
+
+msgid "Another folder"
+msgstr "Autre répertoire"
+
+msgid "Icon catalogue"
+msgstr "Catalogue d’icônes"
+
+msgid "Apply"
+msgstr "Appliquer"
+
+msgid "Resolution:"
+msgstr "Résolution :"
+
+msgid "Max resolution:"
+msgstr "Résolution max :"
+
+msgid "Add EXE/DLL…"
+msgstr "Ajouter une EXE/DLL…"
+
+msgid "Applications and libraries (*.exe; *.dll)"
+msgstr "Applications et bibliothèques (*.exe; *.dll)"
+
+msgid "Sources"
+msgstr "Sources"
+
+msgid "Trash icon or Delete: remove from list"
+msgstr "Poubelle ou Suppr : retirer de la liste"
+
+msgid "Loading…"
+msgstr "Chargement…"
+
+msgid "This selection could not be loaded."
+msgstr "Impossible de charger cette sélection."
+
+msgid "This source contains no icons."
+msgstr "Cette source ne contient aucune icône."
+
+msgid "The source could not be loaded."
+msgstr "Impossible de charger la source."
+
+msgid "Windows"
+msgstr "Windows"
+
+msgid "Explorer"
+msgstr "Explorateur"
+
+msgid "Devices"
+msgstr "Appareils"
+
+msgid "Classic"
+msgstr "Classiques"
+
+msgid "Images and icons (*.ico; *.png; *.jpg; *.jpeg; *.bmp)"
+msgstr "Images et icônes (*.ico; *.png; *.jpg; *.jpeg; *.bmp)"
+
+msgid "The embedded view is unavailable. Open the native picker instead."
+msgstr "La vue intégrée est indisponible. Ouvrez le sélecteur natif."
+
+msgid "Browse…"
+msgstr "Parcourir…"

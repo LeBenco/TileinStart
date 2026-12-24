@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Tile in Start</title>
+  <rect width="1024" height="1024" fill="#1c1f23"/>
+  <defs>
+    <filter id="soft-shadow" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#0285ff"/>
+      <stop offset="1" stop-color="#0183fc"/>
+    </linearGradient>
+    <linearGradient id="slate" x2="0" y2="1">
+      <stop stop-color="#6b7a8d"/>
+      <stop offset="1" stop-color="#6e7d90"/>
+    </linearGradient>
+    <linearGradient id="ocean" x2="0" y2="1">
+      <stop stop-color="#075c9f"/>
+      <stop offset="1" stop-color="#075ea0"/>
+    </linearGradient>
+    <linearGradient id="azure" x2="0" y2="1">
+      <stop stop-color="#0179d3"/>
+      <stop offset="1" stop-color="#0179d0"/>
+    </linearGradient>
+  </defs>
+  <rect x="102" y="105" width="820" height="820" filter="url(#soft-shadow)" fill="#000711" opacity=".13"/>
+  <g id="tiles">
+    <rect x="102.4" y="102.4" width="193.8" height="193.8" fill="#497791"/>
+    <rect x="310.8" y="102.4" width="193.8" height="193.8" fill="#243c58"/>
+    <rect x="519.2" y="102.4" width="402.4" height="193.8" fill="url(#sky)"/>
+
+    <rect x="102.4" y="310.8" width="193.8" height="193.8" fill="#202c39"/>
+    <rect x="310.8" y="310.8" width="402.4" height="193.8" fill="url(#azure)"/>
+    <rect x="727.8" y="310.8" width="193.8" height="193.8" fill="#01aed6"/>
+
+    <rect x="102.4" y="519.2" width="402.2" height="193.8" fill="#4b7993"/>
+    <rect x="519.2" y="519.2" width="194" height="193.8" fill="#26426a"/>
+    <rect x="727.8" y="519.2" width="193.8" height="193.8" fill="#2f3743"/>
+
+    <rect x="102.4" y="727.8" width="193.8" height="193.8" fill="#243f67"/>
+    <rect x="310.8" y="727.8" width="402.4" height="193.8" fill="url(#ocean)"/>
+    <rect x="727.8" y="727.8" width="193.8" height="193.8" fill="url(#slate)"/>
+  </g>
+  <g id="symbols" fill="none" stroke="#fafbfc" stroke-width="6.4" stroke-linejoin="round" stroke-linecap="round">
+    <g id="settings" transform="translate(407.7 199.3)">
+      <path d="M-7-42.5 H7 Q8.7-42.5 9-40.8 L10.9-30.5 A32.4 32.4 0 0 1 21-24.7
+               L30.9-28.2 Q32.5-28.8 33.3-27.3 L40.3-15.2 Q41.2-13.7 39.9-12.6
+               L31.9-5.8 A32.4 32.4 0 0 1 31.9 5.8
+               L39.9 12.6 Q41.2 13.7 40.3 15.2 L33.3 27.3 Q32.5 28.8 30.9 28.2
+               L21 24.7 A32.4 32.4 0 0 1 10.9 30.5
+               L9 40.8 Q8.7 42.5 7 42.5 H-7 Q-8.7 42.5-9 40.8
+               L-10.9 30.5 A32.4 32.4 0 0 1-21 24.7
+               L-30.9 28.2 Q-32.5 28.8-33.3 27.3 L-40.3 15.2 Q-41.2 13.7-39.9 12.6
+               L-31.9 5.8 A32.4 32.4 0 0 1-31.9-5.8
+               L-39.9-12.6 Q-41.2-13.7-40.3-15.2 L-33.3-27.3 Q-32.5-28.8-30.9-28.2
+               L-21-24.7 A32.4 32.4 0 0 1-10.9-30.5 L-9-40.8 Q-8.7-42.5-7-42.5 Z"/>
+      <circle r="14.6"/>
+    </g>
+    <g id="open-folder" transform="translate(199.3 407.7)">
+      <path d="M-41.8-27.8 Q-41.8-34-35.6-34 H-11 L-1.6-24.3 H35.6 Q41.8-24.3 41.8-18.1 V27.8 Q41.8 34 35.6 34 H-35.6 Q-41.8 34-41.8 27.8 Z"/>
+      <path d="M-41.8-15.5 H-11 L-1.6-24.3"/>
+    </g>
+    <g id="document-brush" transform="translate(838.1 407.7)" color="#fafbfc">
+      <path d="M20.43-22.85V-32.19L3.71-50.14H-47.22V50.18H20.43V-4.69M3.71-50.14V-32.19H20.43"/>
+      <path d="M-6.55 8.98Q-1.24 0.2 4.28-6.12C11.69-15.1 30.3-32.23 41.7-42.23C45.31-45.29 49.12-41.21 46.27-37.13C37.15-24.89 22.14-5.51 12.82 3.26Q6.55 8.98-1.04 14.48ZM4.28-6.12L12.82 3.26"/>
+      <path d="M-6.55 8.98C-12.06 8.98-16.63 12.24-18.34 18.97Q-20.23 26.32-25.65 28.36C-13.59 32.44-0.85 26.11-1.04 14.48"/>
+      <path fill="currentColor" stroke="none" d="M-25.65 28.36Q-19.86 26.11-18.14 16.73C-15.87 25.09-9.21 17.54-6.55 25.3Q-14.35 31.42-25.65 28.36Z"/>
+    </g>
+    <g id="mail" transform="translate(616.2 616.1)">
+      <rect x="-41.8" y="-30.4" width="83.6" height="60.8" rx="6"/>
+      <path d="M-40-28 L-4.4 1 Q0 4.5 4.4 1 L40-28"/>
+    </g>
+    <path id="play" d="M171.9 788 L230.5 824.6 171.9 861.1 Z" stroke-linejoin="miter"/>
+  </g>
+</svg>
