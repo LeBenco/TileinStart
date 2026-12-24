@@ -1,0 +1,1922 @@
+// Render using the same view as the executable without installing a hook or displaying any windows.
+#include "../src/main.cpp"
+#include "../src/start_actions.h"
+#include <functional>
+#include <iostream>
+#include <cassert>
+#include <cstdlib>
+
+static void checkPowerOptions() {
+    using namespace tis::sidebar;
+    using List=std::vector<Command>;
+    assert(commands({false,false,false,false,true}).empty());
+    assert((commands({false,true,true,true,false})==
+            List{Command::hibernate,Command::off,Command::restart}));
+    assert((commands({true,true,true,true,true})==
+            List{Command::sleep,Command::hibernate,Command::updateOff,Command::updateRestart}));
+    assert((commands({false,false,false,true,true})==List{Command::updateRestart}));
+    assert((commands({false,false,true,false,false})==List{Command::off}));
+    assert(shutdownFlags(Command::cancel)==0 && shutdownFlags(Command::sleep)==0);
+    assert(shutdownFlags(Command::hibernate)==0);
+    assert(execute(Command::identity)==ERROR_INVALID_PARAMETER);
+    for (auto action:{Command::identity,Command::manage,Command::lock,Command::switchUser,Command::signOut})
+        assert(shutdownFlags(action)==0);
+    assert(shutdownFlags(Command::off)==SHUTDOWN_POWEROFF);
+    assert(shutdownFlags(Command::restart)==SHUTDOWN_RESTART);
+    assert(shutdownFlags(Command::updateOff)==(SHUTDOWN_POWEROFF|SHUTDOWN_INSTALL_UPDATES));
+    assert(shutdownFlags(Command::updateRestart)==(SHUTDOWN_RESTART|SHUTDOWN_INSTALL_UPDATES));
+    SYSTEM_POWER_CAPABILITIES caps{};
+    caps.HiberFilePresent=TRUE;
+    caps.SystemS4=TRUE;
+    caps.HiberFileType=HIBERFILE_TYPE_REDUCED;
+    assert(!canHibernate(caps));
+    caps.HiberFileType=HIBERFILE_TYPE_FULL;
+    assert(canHibernate(caps));
+    caps.HiberFilePresent=FALSE;
+    assert(!canHibernate(caps));
+    std::cout << "PASS power menu filters, hibernation and non-forced update flags\n";
+}
+
+static void checkSearch() {
+    using namespace tis;
+    // Two names as a French Windows gives them: the search ignores accents and the order of words.
+    const vector<App> list{
+        {L"vscode",L"Visual Studio Code",{}}, {L"studio",L"Studio",{}},
+        {L"param",L"Paramètres",{}}, {L"Microsoft.WindowsNotepad_8!App",L"Bloc-notes",{}},
+        {L"win32",L"Studio Live",L"C:\\Menu\\Studio.lnk"}, {L"another",L"Studio",{}}
+    };
+    auto hitsByName=programs::match(list,L"  STUDIO ");
+    assert(hitsByName.size()==4 && hitsByName[0].name==L"Studio" && hitsByName[1].name==L"Studio");
+    assert(hitsByName[0].id!=hitsByName[1].id && hitsByName[2].id==L"win32" && hitsByName[3].id==L"vscode");
+    assert(programs::match(list,L"PARAMETRES").at(0).id==L"param");
+    assert(programs::match(list,L"notes bloc").at(0).name==L"Bloc-notes");
+    assert(programs::match(list,L"notepad").at(0).name==L"Bloc-notes");
+    assert(programs::match(list,L"code vis").at(0).id==L"vscode");
+    assert(programs::match(list,L"absent").empty() && programs::match(list,L"   ").empty());
+    const vector<App> shortcut{{L"file:C:\\ProgramData\\Windows\\Programs\\Tool.lnk",L"Tool",{}}};
+    assert(programs::match(shortcut,L"windows").empty() && programs::match(list,L"8!app").empty());
+    programs::Search search({900,280});
+    search.filter({list.front()},L"studio",false);
+    search.filter(list,L"studio",true);
+    assert(search.rows[search.selected].name==L"Studio");
+    search.select(9);
+    assert(search.selected==3 && search.end()==4 && search.first>0);
+    const auto row=search.row(search.selected);
+    assert(search.at({row.X+10,row.Y+10})==3);
+    const auto updated=vector<App>(list.rbegin(),list.rend());
+    search.filter(updated,L"studio",true);
+    assert(search.rows[search.selected].id==L"vscode");
+    search.filter(updated,L"zzz",false);
+    assert(search.rows.empty() && search.first==0 && search.selected==0);
+    std::cout << "PASS application search, accents, word order, ID, ranking, paging and refresh\n";
+}
+
+static void checkProgramTree() {
+    using namespace tis;
+    ProgramCatalog data;
+    // A name with an accent and one without go under the same letter.
+    data.apps={{L"store",L"Éditeur",{}},{L"desk",L"3D",{}},{L"win32",L"Mix 10",{}},
+               {L"user",L"Mix 2",{}},{L"other",L"Editeur",{}}};
+    data.folders[L"WIN32"]={L"Tools",L"Audio"};
+    data.folders[L"user"]={L"tools",L"Audio"};
+    programs::Tree t({900,272});
+    t.load(data);
+    assert(t.sections.size()==3 && t.rows[0].title==L"0–9" && t.rows[2].title==L"E");
+    assert(t.count()==7 && t.rows[6].folder() && t.rows[6].title==L"Tools");
+    t.toggle(2);
+    const auto cell=t.letter(2);
+    assert(t.index && t.at({cell.X+10,cell.Y+10})==5);
+    t.toggle(5);
+    assert(!t.index && t.selected==6 && t.first>0);
+    t.toggle(6);
+    assert(t.rows[7].folder() && t.rows[7].title==L"Audio" && t.end()>7);
+    t.toggle(7);
+    assert(t.count()==10 && t.rows[8].app.id==L"user" && t.rows[9].app.id==L"win32");
+    t.select(9);
+    const auto r=t.row(t.selected);
+    assert(t.at({r.X+20,r.Y+20})==9 && t.rows[9].depth==2);
+    data.apps.push_back({L"new",L"Other",{}});
+    t.load(data);
+    assert(t.selected==11 && t.rows[t.selected].app.id==L"win32");
+    t.parent();
+    assert(t.rows[t.selected].title==L"Audio");
+    t.parent();
+    assert(t.count()==10 && t.expanded.size()==1);
+    t.parent();
+    t.toggle(t.selected);
+    assert(t.count()==9 && t.expanded.empty());
+    t.load({});
+    assert(!t.count() && t.selected<0 && !t.first);
+    std::cout << "PASS application tree, alphabet, merged folders, nested navigation, sorting and refresh\n";
+}
+
+static void checkSearchMenu() {
+    using namespace tis::start_actions;
+    using std::wstring;
+    Labels labels;
+    assert(wstring(labels.caption(false))==L"Pin to Start");
+    assert(wstring(labels.caption(true))==L"Unpin from Start");
+    auto verb=[](UINT n)->wstring {
+        switch(n) {
+            case 1:return L"PinToStartScreen";
+            case 2:return L"unpinfromstartscreen";
+            case 3:return L"taskbarpin";
+            default:return {};
+        }
+    };
+    for (bool hasTile:{false,true}) {
+        HMENU menu=CreatePopupMenu();
+        AppendMenuW(menu,MF_STRING,first,L"Open");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        // Captions as a German and a French Windows give them.
+        AppendMenuW(menu,MF_STRING,first+1,L"An Start an&heften");
+        AppendMenuW(menu,MF_STRING,first+2,L"Von Start lösen");
+        AppendMenuW(menu,MF_STRING,first+4,L"É&pingler au menu Démarrer");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING,first+3,L"Pin to taskbar");
+        filter(menu,labels,verb);
+        insert(menu,labels,hasTile?tis::MenuTarget::PinnedApp:tis::MenuTarget::UnpinnedApp);
+        filter(menu,labels,verb); // A second pass when the popup opens.
+        assert(GetMenuItemCount(menu)==(hasTile?6:5));
+        assert(GetMenuItemID(menu,0)==toggle);
+        assert(menuText(menu,0)==(hasTile?L"Von Start lösen":L"An Start an&heften"));
+        if (hasTile) assert(GetMenuItemID(menu,1)==edit);
+        assert(GetMenuItemID(menu,hasTile?3:2)==first);
+        assert(GetMenuItemID(menu,hasTile?5:4)==first+3);
+        DestroyMenu(menu);
+    }
+    std::cout << "PASS local Start actions, localized captions, edit and taskbar verb\n";
+    for (bool shell:{false,true}) {
+        HMENU menu=CreatePopupMenu();
+        if (shell) {
+            AppendMenuW(menu,MF_STRING,first,L"Open");
+            AppendMenuW(menu,MF_STRING,first+2,L"Unpin from Start");
+            AppendMenuW(menu,MF_STRING,first+3,L"Pin to taskbar");
+            filter(menu,labels,verb);
+        }
+        insert(menu,labels,tis::MenuTarget::Tile);
+        filter(menu,labels,verb);
+        assert(GetMenuItemCount(menu)==(shell?5:2));
+        assert(GetMenuItemID(menu,0)==edit && menuText(menu,0)==L"Customize\tF2");
+        assert(GetMenuItemID(menu,1)==toggle && menuText(menu,1)==L"Remove tile\tDel");
+        if (shell) assert(GetMenuItemID(menu,3)==first && GetMenuItemID(menu,4)==first+3);
+        DestroyMenu(menu);
+    }
+    // The caption of Windows in English, and in French with either apostrophe.
+    for (const auto* caption:{L"Open file &location",L"Ouvrir l'emplacement du fichier",L"Ouvrir l’emplacement du fichier"}) {
+        HMENU menu=CreatePopupMenu();
+        insert(menu,labels,tis::MenuTarget::Tile,locationText);
+        assert(!filter(menu,labels,verb) && GetMenuItemID(menu,2)==location);
+        AppendMenuW(menu,MF_STRING,first+4,caption);
+        assert(filter(menu,labels,verb) && GetMenuItemCount(menu)==3);
+        assert(GetMenuItemID(menu,2)==first+4);
+        DestroyMenu(menu);
+    }
+    assert(isLocation(L"OpenContaining",L"Dateipfad öffnen"));
+    std::cout << "PASS grid menu and single file location command including delayed Shell items\n";
+}
+
+// A command typed in the search box. Nothing is started: only what would run is read.
+// The blur of the background: a plain picture keeps its colour up to its edges, the border
+// between two colours spreads the more the stronger the blur, and what is far from it stays.
+static void checkBlur() {
+    using namespace tis;
+    using namespace Gdiplus;
+    const auto at=[](const Picture& picture,double x,double y) {
+        Color colour;
+        picture->GetPixel(static_cast<int>(x*(picture->GetWidth()-1)),static_cast<int>(y*(picture->GetHeight()-1)),&colour);
+        return colour;
+    };
+    auto plain=std::make_shared<Bitmap>(800,450,PixelFormat32bppPARGB);
+    {
+        Graphics g(plain.get());
+        g.Clear(Color(255,40,120,200));
+    }
+    assert(blurred(plain,0)==plain && blurred(plain,-3)==plain && !blurred({},50));
+    for (const int level:{1,7,30,100}) {
+        const auto soft=blurred(plain,level);
+        assert(soft && soft!=plain && soft->GetWidth()<=800 && soft->GetHeight()<=450);
+        for (const double x:{0.,.5,1.}) for (const double y:{0.,.5,1.}) {
+            const auto colour=at(soft,x,y);
+            assert(colour.GetA()==255 && std::abs(colour.GetR()-40)<=1 && std::abs(colour.GetG()-120)<=1 && std::abs(colour.GetB()-200)<=1);
+        }
+    }
+    auto halves=std::make_shared<Bitmap>(1600,900,PixelFormat32bppPARGB);
+    {
+        Graphics g(halves.get());
+        g.Clear(Color(255,0,0,0));
+        SolidBrush white(Color(255,255,255,255));
+        g.FillRectangle(&white,800,0,800,900);
+    }
+    const auto weak=blurred(halves,20),strong=blurred(halves,100);
+    for (const auto& soft:{weak,strong}) {
+        assert(at(soft,.1,.5).GetR()<4 && at(soft,.9,.5).GetR()>251 && std::abs(at(soft,.5,.5).GetR()-128)<=24);
+        int before=0;
+        for (int i=0;i<=40;++i) {
+            const int grey=at(soft,i/40.,.3).GetR();
+            assert(grey>=before);
+            before=grey;
+        }
+        // The same proportions as the picture.
+        assert(std::abs(static_cast<int>(soft->GetWidth())*900-static_cast<int>(soft->GetHeight())*1600)<=1600);
+    }
+    // A little past the border: nearly white under a weak blur, clearly grey under a strong one.
+    assert(at(weak,.53,.5).GetR()>at(strong,.53,.5).GetR()+30 && strong->GetWidth()<weak->GetWidth());
+    // Each step of the slider counts, the first ones too: just past the border, the white
+    // greys a little more at each level.
+    int lighter=256;
+    for (const int level:{2,5,7,10,13,20}) {
+        const int grey=at(blurred(halves,level),.503,.5).GetR();
+        assert(grey<lighter-3);
+        lighter=grey;
+    }
+    // A picture smaller than what the blur works on is blurred all the same.
+    auto speck=std::make_shared<Bitmap>(32,32,PixelFormat32bppPARGB);
+    {
+        Graphics g(speck.get());
+        g.Clear(Color(255,200,30,30));
+    }
+    const auto tiny=blurred(speck,100);
+    assert(tiny && tiny->GetWidth()>=1 && std::abs(at(tiny,.5,.5).GetR()-200)<=1);
+    std::cout << "PASS background blur: plain colour kept to the edges, border spread by the level, far colours kept\n";
+}
+static void checkCommands() {
+    using namespace tis;
+    wchar_t windows[MAX_PATH]{},system[MAX_PATH]{};
+    GetWindowsDirectoryW(windows,MAX_PATH);
+    GetSystemDirectoryW(system,MAX_PATH);
+    const auto ends=[](const wstring& text,const wchar_t* tail) {
+        const size_t n=wcslen(tail);
+        return text.size()>=n && _wcsicmp(text.c_str()+text.size()-n,tail)==0;
+    };
+    CommandLine line;
+    // A console program of Windows, with or without its extension, spaces around it and arguments after it.
+    auto found=findCommand(L"  cmd  ");
+    assert(found.size()==1 && isCommand(found[0]) && opensTerminal(found[0]) && !isSetting(found[0]) && found[0].id==L"terminal:cmd" && found[0].name==L"cmd");
+    assert(ends(found[0].link,L"\\cmd.exe") && commandLine(found[0],line) && ends(line.file,L"\\cmd.exe") && line.parameters.empty() && line.terminal);
+    found=findCommand(L"cmd.exe /k dir \"C:\\Program Files\"");
+    assert(found.size()==1 && commandLine(found[0],line) && ends(line.file,L"\\cmd.exe") && line.parameters==L"/k dir \"C:\\Program Files\"");
+    // A program with a window.
+    found=findCommand(L"notepad");
+    assert(found.size()==1 && isCommand(found[0]) && !opensTerminal(found[0]) && found[0].id==L"command:notepad" && ends(found[0].link,L"\\notepad.exe"));
+    assert(commandLine(found[0],line) && !line.terminal && ends(line.program,L"\\notepad.exe"));
+    // A console file that is not a program needs its extension. It opens a window.
+    found=findCommand(L"devmgmt.msc");
+    assert(found.size()==1 && found[0].link.empty() && !opensTerminal(found[0]) && commandLine(found[0],line) && ends(line.file,L"\\devmgmt.msc"));
+    assert(findCommand(L"devmgmt").empty());
+    // A script opens a terminal. It is written here and never run.
+    {
+        wchar_t folder[MAX_PATH]{};
+        GetTempPathW(MAX_PATH,folder);
+        const auto script=wstring(folder)+L"tis-test-"+std::to_wstring(GetCurrentProcessId())+L".cmd";
+        {std::ofstream out(script);out << "rem test\n";}
+        found=findCommand(script+L" one two");
+        assert(found.size()==1 && opensTerminal(found[0]) && found[0].link.empty() && commandLine(found[0],line) && same(line.file,script) && line.parameters==L"one two");
+        DeleteFileW(script.c_str());
+        assert(findCommand(script).empty());
+    }
+    // The address of a registered scheme, alone or with a page. An unknown scheme is nothing.
+    for (const auto address:{L"ms-settings:",L"ms-settings:display",L"shell:startup"}) {
+        found=findCommand(address);
+        assert(found.size()==1 && found[0].id==wstring(L"command:")+address && found[0].link.empty() && !opensTerminal(found[0]));
+        assert(commandLine(found[0],line) && line.file==address && line.parameters.empty());
+    }
+    assert(findCommand(L"zzqx-not-a-scheme:page").empty() && findCommand(L"shell:zzqx-not-a-folder").empty());
+    // A folder or a file: as typed, quoted, or through a variable. Spaces need no quotes.
+    for (const auto& path:{wstring(windows),L"\""+wstring(windows)+L"\"",wstring(L"%windir%")}) {
+        found=findCommand(path);
+        assert(found.size()==1 && !opensTerminal(found[0]) && commandLine(found[0],line) && same(line.file,windows) && line.parameters.empty());
+    }
+    found=findCommand(wstring(system)+L"\\cmd.exe /c exit");
+    assert(found.size()==1 && commandLine(found[0],line) && same(line.file,wstring(system)+L"\\cmd.exe") && line.parameters==L"/c exit");
+    assert(ends(found[0].link,L"\\cmd.exe"));
+    // A path of the network is a command as typed, with its spaces: nothing is asked of a server
+    // while the text is typed, so a server that does not exist costs no wait. Its programs are not read.
+    {
+        const auto before=GetTickCount64();
+        for (const auto path:{L"\\\\zzqx-server",L"\\\\zzqx-server\\share",L"\\\\zzqx-server\\share\\a folder\\tool.exe"}) {
+            found=findCommand(path);
+            assert(found.size()==1 && found[0].id==wstring(L"command:")+path && found[0].link.empty() && !opensTerminal(found[0]));
+            assert(commandLine(found[0],line) && line.file==path && line.parameters.empty() && line.program.empty());
+        }
+        found=findCommand(L"\"\\\\zzqx-server\\share\\tool.exe\" /quiet");
+        assert(found.size()==1 && commandLine(found[0],line) && line.file==L"\\\\zzqx-server\\share\\tool.exe" && line.parameters==L"/quiet" && !line.terminal);
+        found=findCommand(L"\\\\zzqx-server\\share\\run.cmd");
+        assert(found.size()==1 && opensTerminal(found[0]));
+        assert(GetTickCount64()-before<2000);
+    }
+    // Ordinary searches are not commands, nor are the paths of devices.
+    for (const auto text:{L"",L"   ",L"zzqx-not-a-program",L"zzqx not a program",L"C:\\zzqx-not-a-folder",L"\\\\",L"\\\\?\\C:\\Windows",L"\\\\.\\pipe\\zzqx",L"\\\\zzqx*\\share",L"a",L"c:",L"note: buy some bread",L"what?"})
+        assert(findCommand(text).empty());
+    assert(!isCommand({L"setting:x",L"x",{}}) && !runCommand({L"zzqx",L"x",{}}));
+    std::cout << "PASS typed commands: programs, terminals, arguments, schemes, paths here and on the network, ordinary text\n";
+}
+// An exported Windows 10 Start layout, as the Start layout schema describes it.
+static void checkStartLayout() {
+    using namespace tis;
+    const vector<App> apps{{L"Contoso.Mail_x!App",L"Mail",{}},{L"Contoso.Word",L"Text",{}},{L"Contoso.Sheet",L"Spreadsheet",{}},{L"Contoso.Paint",L"Drawing",{}}};
+    const wstring xml=LR"(<LayoutModificationTemplate xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout" xmlns:start="http://schemas.microsoft.com/Start/2014/StartLayout" Version="1" xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification">
+  <LayoutOptions StartTileGroupCellWidth="6" />
+  <DefaultLayoutOverride><StartLayoutCollection><defaultlayout:StartLayout GroupCellWidth="6">
+    <start:Group Name="Desktop">
+      <start:Folder Name="Office" Size="2x2" Column="2" Row="0">
+        <start:DesktopApplicationTile Size="2x2" Column="2" Row="0" DesktopApplicationID="Contoso.Sheet" />
+        <start:DesktopApplicationTile Size="2x2" Column="0" Row="0" DesktopApplicationID="Contoso.Word" />
+        <start:Tile Size="2x2" Column="0" Row="2" AppUserModelID="Unknown!App" />
+      </start:Folder>
+      <start:Tile Size="4x2" Column="0" Row="2" AppUserModelID="Contoso.Mail_x!App" />
+      <start:SecondaryTile Size="2x2" Column="4" Row="0" AppUserModelID="Edge" TileID="t" Arguments="a" DisplayName="Web" Square150x150LogoUri="x" />
+    </start:Group>
+    <start:Group Name="Empty">
+      <start:Folder Name="Nothing" Size="2x2" Column="0" Row="0"><start:Tile Size="2x2" Column="0" Row="0" AppUserModelID="Unknown!App" /></start:Folder>
+    </start:Group>
+    <start:Group>
+      <start:DesktopApplicationTile Size="1x1" Column="1" Row="3" DesktopApplicationID="Contoso.Paint" />
+    </start:Group>
+  </defaultlayout:StartLayout></StartLayoutCollection></DefaultLayoutOverride>
+</LayoutModificationTemplate>)";
+    const auto groups=parseStartLayout(xml,apps);
+    // A group without a known tile is left out, as are unknown applications and web tiles.
+    assert(groups.size()==2 && groups[0].name==L"Desktop" && groups[0].tiles.size()==2 && groups[1].name.empty());
+    const auto& folder=groups[0].tiles[0];
+    assert(folder.app.id.empty() && folder.name==L"Office" && folder.column==2 && folder.row==0 && folder.width==2 && folder.height==2);
+    assert(folder.tiles.size()==2 && folder.tiles[0].app.id==L"Contoso.Sheet" && folder.tiles[0].column==2 && folder.tiles[1].app.id==L"Contoso.Word");
+    const auto& mail=groups[0].tiles[1];
+    assert(mail.app.id==L"Contoso.Mail_x!App" && mail.tiles.empty() && mail.width==4 && mail.height==2 && mail.column==0 && mail.row==2);
+    const auto& paint=groups[1].tiles[0];
+    assert(paint.app.id==L"Contoso.Paint" && paint.width==1 && paint.height==1 && paint.column==1 && paint.row==3);
+    assert(parseStartLayout(L"<broken",apps).empty());
+    // The model then orders the tiles of the folder as Windows shows them.
+    Layout adopted;
+    adopted.adopt(groups);
+    assert(adopted.groups.size()==2 && adopted.groups[0].tiles.size()==2 && adopted.groups[0].tiles[0].folder());
+    const auto& made=adopted.groups[0].tiles[0];
+    assert(made.title==L"Office" && made.children.size()==2 && made.children[0].app.id==L"Contoso.Word" && made.children[1].app.id==L"Contoso.Sheet");
+    std::cout << "PASS Windows 10 Start layout: groups, folders, sizes, unknown tiles\n";
+}
+static void checkSettingsSearch() {
+    using namespace tis;
+    // A catalogue in the format of Windows. Texts given without a resource stay as written.
+    const auto entry=[](PCWSTR file,PCWSTR application,PCWSTR identity,PCWSTR name,PCWSTR keywords=L"") {
+        return wstring(L"<SearchableContent><Filename>")+file+L"</Filename><ApplicationInformation>"+application+
+               L"</ApplicationInformation><SettingIdentity>"+identity+L"</SettingIdentity><SettingInformation><Description>"+name+
+               L"</Description><HighKeywords>"+keywords+L"</HighKeywords></SettingInformation></SearchableContent>";
+    };
+    const wstring absent=L"HKEY_CURRENT_USER\\Software\\TileinStart\\Tests\\Absent";
+    // A sample of the catalogue of a French Windows: names and keywords carry accents.
+    const wstring xml=L"<?xml version=\"1.0\" encoding=\"utf-8\"?><PCSettings>"+
+        entry(L"Apps",L"<FontFamily>Segoe MDL2 Assets</FontFamily><Glyph>G</Glyph>",L"<PageID>SettingsPageAppsSizes</PageID>",
+              L"Applications et fonctionnalités",L"désinstaller des programmes;supprimer")+
+        entry(L"Hide",L"",L"<PageID>SettingsPageTaskbar</PageID><SettingID>SystemSettings_Taskbar_Autohide</SettingID>",
+              L"Masquer automatiquement la barre des tâches")+
+        entry(L"Taskbar",L"",L"<PageID>SettingsPageTaskbar</PageID>",L"Paramètres de la barre des tâches")+
+        entry(L"Fluent",L"<FontFamily>Segoe Fluent Icons</FontFamily><Glyph>F</Glyph>",L"<PageID>P5</PageID>",L"Police de Windows 11")+
+        entry(L"Private",L"<FontFamily>Settings Fluent Icons</FontFamily><FontFilePath>x.ttf</FontFilePath><Glyph>P</Glyph>",L"<PageID>P6</PageID>",L"Police privée")+
+        entry(L"Twice",L"",L"<PageID>SettingsPageTaskbar</PageID><SettingID>Other</SettingID>",L"Paramètres de la barre des tâches")+
+        entry(L"Colours",L"<DeepLink>%windir%\\system32\\colorcpl.exe</DeepLink><Icon>%SystemRoot%\\System32\\colorui.dll,-1</Icon>",
+              L"<PageID>{A}</PageID><HostID>{12B1697E-D3A0-4DBC-B568-CCF64A3F934D}</HostID>",L"Gestion des couleurs")+
+        entry(L"Sound",L"<DeepLink>Microsoft.Sound\\2</DeepLink>",
+              L"<PageID>{B}</PageID><HostID>{7E0522FC-1AC4-41CA-AFD0-3610417A9C41}</HostID>",L"Modifier les sons système")+
+        entry(L"Security",L"<DeepLink>CoreIsolation</DeepLink>",
+              L"<PageID>{C}</PageID><HostID>{6E6DDBCB-9C89-434B-A994-D5F22239523B}</HostID>",L"Isolation du noyau")+
+        entry(L"Missing",L"",(L"<PageID>P1</PageID><Condition>shcond://v1#RegkeyExists;0;Regkey;"+absent+L"</Condition>").c_str(),L"Clef absente")+
+        entry(L"NotMissing",L"",(L"<PageID>P2</PageID><Condition>shcond://v1#RegkeyExists;1;Regkey;"+absent+L"</Condition>").c_str(),L"Clef non présente")+
+        entry(L"Ten",L"",L"<PageID>P3</PageID><Condition>shcond://v1#RegvalEquals;0;Regkey;HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion;Regval;CurrentMajorVersionNumber;RegvalExpected;10</Condition>",L"Version dix")+
+        entry(L"Tablet",L"",L"<PageID>P4</PageID><Condition>shcond://v1#IsTabletPC;0</Condition>",L"Réglage de tablette")+
+        L"</PCSettings>";
+    const auto parsed=parseSettings(xml);
+    const auto has=[&parsed](PCWSTR file) {
+        return std::any_of(parsed.begin(),parsed.end(),[file](const Setting& item) {return item.app.id==wstring(L"setting:")+file;});
+    };
+    // Kept: what can be opened and applies here. A name repeated on one page gives one line.
+    assert(parsed.size()==9 && has(L"Fluent") && has(L"Private") && has(L"Apps") && has(L"Hide") && has(L"Taskbar") && has(L"Colours") && has(L"Sound"));
+    assert(has(L"NotMissing") && has(L"Ten"));
+    assert(!has(L"Twice") && !has(L"Security") && !has(L"Missing") && !has(L"Tablet"));
+    publishSettings(parsed);
+    const auto first=[](PCWSTR query) {
+        const auto found=findSettings(query);
+        return found.empty()?wstring{}:found.front().name;
+    };
+    // By keyword, whatever the accents. Not inside a word, and not for a couple of letters.
+    assert(first(L"desinstaller")==L"Applications et fonctionnalités" && first(L"DÉSINSTALLER des")==L"Applications et fonctionnalités");
+    assert(findSettings(L"sinstaller").empty() && findSettings(L"de").empty() && findSettings(L"  ").empty());
+    // The page before one of its controls.
+    const auto bar=findSettings(L"barre des tâches");
+    assert(bar.size()==2 && bar[0].name==L"Paramètres de la barre des tâches" && bar[1].name==L"Masquer automatiquement la barre des tâches");
+    assert(isSetting(bar[0]) && !isSetting({L"Some.App!Id",L"Barre",{}}));
+    // What opens each kind.
+    const auto command=[](PCWSTR file,bool expectPage) {
+        bool page=!expectPage;
+        const auto text=settingCommand({wstring(L"setting:")+file,{},{}},page);
+        assert(page==expectPage);
+        return text;
+    };
+    assert(command(L"Apps",true)==L"page=SettingsPageAppsSizes");
+    assert(command(L"Hide",true)==L"page=SettingsPageTaskbar&target=SystemSettings_Taskbar_Autohide");
+    const auto ends=[](const wstring& text,const wstring& tail) {
+        return text.size()>tail.size() && same(text.substr(text.size()-tail.size()),tail);
+    };
+    const auto colours=command(L"Colours",false),sound=command(L"Sound",false);
+    assert(colours.find(L'%')==wstring::npos && ends(colours,L"\\system32\\colorcpl.exe"));
+    assert(sound.find(L"control.exe\" /name Microsoft.Sound /page 2")!=wstring::npos && sound.find(L'%')==wstring::npos);
+    bool page=false;
+    assert(settingCommand({L"setting:Unknown",{},{}},page).empty());
+    // A page shows its glyph, or the gear when it has none. A task shows its icon instead.
+    wstring file;
+    int index=0;
+    wstring font;
+    assert(settingGlyph({L"setting:Apps",{},{}},font)==L"G" && font==L"Segoe MDL2 Assets");
+    assert(settingGlyph({L"setting:Fluent",{},{}},font)==L"F" && font==L"Segoe Fluent Icons");
+    assert(settingGlyph({L"setting:Hide",{},{}},font)==L"\xE713" && font==L"Segoe MDL2 Assets");
+    assert(settingGlyph({L"setting:Private",{},{}},font)==L"\xE713" && font==L"Segoe MDL2 Assets");
+    assert(settingGlyph({L"setting:Colours",{},{}},font).empty() && settingIcon({L"setting:Colours",{},{}},file,index) && index==-1);
+    assert(ends(file,L"\\colorui.dll") && !settingIcon({L"setting:Apps",{},{}},file,index));
+    // In the search they follow the applications.
+    programs::Search search({900,700});
+    search.filter({{L"Some.App!Id",L"Barre latérale",{}}},L"barre",false,findSettings(L"barre"));
+    assert(search.count()==3 && !isSetting(search.rows[0]) && isSetting(search.rows[1]) && isSetting(search.rows[2]));
+    // The catalogue of this Windows, when it has one: every result can be shown and opened.
+    loadSettings();
+    for (const auto& found:findSettings(L"windows")) {
+        bool real=false;
+        assert(!found.name.empty() && isSetting(found) && !settingCommand(found,real).empty());
+    }
+    publishSettings({});
+    std::cout << "PASS settings search: catalogue, conditions, keywords, ranking, commands, icons and the real list\n";
+}
+
+static void checkPersonalization() {
+    using namespace tis;
+    unsigned color=0;
+    assert(parseColor(L"#0078D7",color) && color==0x0078d7);
+    assert(parseColor(L"aBcDeF",color) && color==0xabcdef);
+    for (const auto* invalid:{L"",L"#123",L"#1234567",L"12gg00",L"+abcde",L" 12345"})
+        assert(!parseColor(invalid,color) && color==0xabcdef);
+    for (unsigned w:{1u,16u,64u,256u}) for (unsigned h:{1u,16u,64u,256u}) {
+        for (int zoom=20;zoom<=300;++zoom) {
+            const auto fit=fitIcon(zoom,w,h);
+            assert(fit.width>0 && fit.height>0 && fit.maxX>=0 && fit.maxY>=0);
+            assert(std::abs(fit.width*h-fit.height*w)<0.001f);
+            for (int sign:{-1,1}) {
+                const float cx=.5f+static_cast<float>(sign*fit.maxX)*.005f;
+                const float cy=.5f+static_cast<float>(sign*fit.maxY)*.005f;
+                assert(cx-fit.width/2>=-.00001f && cx+fit.width/2<=1.00001f);
+                assert(cy-fit.height/2>=-.00001f && cy+fit.height/2<=1.00001f);
+            }
+        }
+    }
+    assert(fitIcon(100,64,64).width==1.f && fitIcon(300,64,64).maxX==0);
+    std::cout << "PASS hex colors and bounded zoom and offsets including legacy layouts\n";
+}
+
+static void checkSearchPin() {
+    using namespace tis;
+    Layout data;
+    const App app{L"app.id",L"My program",L"C:\\Menu\\My program.lnk"};
+    const App other{L"store_1!app",L"Other",{}};
+    const bool empty=pinProgram(data,{});
+    assert(!empty && data.groups.empty());
+    const bool added=pinProgram(data,app);
+    assert(added && !data.initialized && data.previous.empty());
+    assert(data.index(L"New")==0 && data.groups.size()==1);
+    auto& tile=data.groups[0].tiles[0];
+    tile.title=L"My title";
+    tile.scale=130;
+    const bool imported=data.sync({other,app});
+    assert(imported && data.groups.size()==2);
+    assert(data.groups[1].tiles.size()==1 && data.groups[1].tiles[0].app.link==app.link);
+    data.move(1,0,0,0);
+    const bool duplicate=pinProgram(data,{L"APP.ID",L"Duplicate",{}});
+    assert(!duplicate && data.groups.size()==1);
+    assert(data.groups[0].tiles[0].title==L"My title" && data.groups[0].tiles[0].scale==130);
+    data.remove(0,app.id);
+    const bool restored=pinProgram(data,app);
+    assert(restored && data.previous.count(app.id));
+    const bool packaged=pinProgram(data,{L"other_1!app",L"No shortcut",{}});
+    assert(packaged);
+    assert(data.groups.size()==2 && data.groups[1].tiles.size()==2);
+    std::cout << "PASS search pin, import, identity, retained settings, local re-add and shared group\n";
+}
+
+// Evaluate the move even when assertions are disabled.
+static void checkProjection(bool expected) {
+    if (!expected) {
+        std::cerr << "Unexpected group or tile projection\n";
+        std::exit(EXIT_FAILURE);
+    }
+}
+
+static void checkFourColumns() {
+    using namespace tis;
+    // Per-group counts in the 1920 x 1040 reference, with automatic wrapping.
+    vector<Group> reference;
+    for (int count:{3,4,3,7,6,11,6,7,3}) {
+        reference.emplace_back();
+        reference.back().tiles.resize(count);
+    }
+    const reorder::Board full(reference,3,1920,1040);
+    assert(full.columns==4 && full.limit==0);
+    const int expectedColumns[]={0,0,0,1,1,2,2,3,3};
+    for (size_t i=0;i<reference.size();++i)
+        assert(full.blocks[i].column==expectedColumns[i]);
+    for (int n:{3,4,5}) {
+        Layout data;
+        for (int i=0;i<4;++i) {
+            data.groups.push_back({std::to_wstring(i),{},i!=0});
+            for (int j=0;j<n;++j) {
+                auto id=std::to_wstring(i*n+j);
+                data.add(i,{id,id,{}});
+            }
+        }
+        for (int pixels:{1920,1600,1536,1280}) {
+            if ((n==5 && pixels<1920) || (n==4 && pixels<1536)) continue;
+            const auto wide=static_cast<float>(pixels);
+            const reorder::Board b(data.groups,n,wide,1000);
+            assert(b.columns==4 && b.blocks.back().column==3 && b.step>=80);
+            assert(b.tile(3,n-1).GetRight()<=wide-12);
+            if (pixels==1920 && n==3) {
+                assert(b.step==128 && b.pitch==456 && b.tile(3,0).X==1454);
+            }
+            auto draft=data;
+            const auto p=b.tile(3,0);
+            auto hit=b.target({p.X+8,p.Y+8},false,0,0);
+            checkProjection(hit.destination==3 && hit.before==0 && b.project(draft,0,0,hit));
+            assert(draft.groups.back().tiles.front().app.id==L"0");
+            draft=data;
+            auto heading=b.target({p.X+8,p.Y-28},true,0);
+            checkProjection(heading.destination==3 && b.project(draft,0,-1,heading));
+            assert(draft.groups[2].name==L"0" && draft.groups[2].columnBreak);
+            const reorder::Board narrow(data.groups,n,980,800);
+            assert(narrow.columns<4 && narrow.tile(3,n-1).GetRight()<980);
+        }
+    }
+    std::cout << "PASS four group columns, reference spacing, compact hit tests and narrow fallback\n";
+}
+
+static void checkGroupSlots() {
+    using namespace tis;
+    for (int n:{3,4,5}) {
+        Layout data;
+        data.groups.push_back({L"A",{}});
+        data.add(0,{L"one",L"One",{}});
+        data.add(0,{L"two",L"Two",{}});
+        auto board=[&] {return reorder::Board(data.groups,n,1920,1040);};
+        const auto start=board();
+        const float x=start.left+30, y=81, step=start.slotHeight();
+        assert(start.blocks[0].bounds.Height+12==step);
+        auto move=[&](int from,int col,int row) {
+            const auto b=board();
+            const auto dest=b.target({x+b.pitch*static_cast<float>(col),y+step*static_cast<float>(row)},true,from);
+            checkProjection(b.project(data,from,-1,dest));
+        };
+        move(0,0,1);
+        assert(board().blocks[0].bounds.Y==56+step);
+        move(0,3,2);
+        assert(data.groups.size()==1 && board().blocks[0].bounds.X==start.left+3*start.pitch);
+        assert(board().blocks[0].bounds.Y==56+2*step);
+        const reorder::Board narrow(data.groups,n,720,800);
+        assert(narrow.blocks[0].column==narrow.columns-1 && board().blocks[0].column==3);
+        move(0,0,0);
+        assert(board().blocks[0].bounds.X==start.left && board().blocks[0].bounds.Y==56);
+        auto dest=board().target({x+2*start.pitch,112+1.5f*start.step+64},false,0,1);
+        checkProjection(dest.createGroup && dest.gap==1 && board().project(data,0,1,dest));
+        assert(board().blocks[1].column==2 && board().blocks[1].bounds.Y==56+step);
+        move(0,2,0);
+        assert(board().blocks[0].column==2 && board().blocks[0].bounds.Y==56);
+        assert(board().blocks[1].bounds.Y==56+step);
+        move(1,2,3);
+        assert(board().blocks[1].bounds.Y==56+3*step);
+    }
+    std::cout << "PASS sparse columns, vertical slots, filling a gap and narrow screen fallback\n";
+}
+
+static void checkReorder() {
+    using namespace tis;
+    Layout data;
+    for (int i=0;i<6;++i) {
+        data.groups.push_back({std::to_wstring(i),{},i==2 || i==4});
+        for (int j=0;j<5;++j) {
+            auto id=std::to_wstring(i*5+j);
+            data.add(i,{id,id,{}});
+        }
+    }
+    data.groups[0].tiles[4].scale=130;
+    // The following fixed pointer coordinates assume the reference 128-pixel pitch.
+    const reorder::Board original(data.groups,3,1920,1152);
+    auto draft=data;
+    auto target=original.target({564,165},false);
+    checkProjection(original.project(draft,0,4,target));
+    assert(draft.groups[2].tiles[0].app.id==L"4" && draft.groups[2].tiles[0].scale==130);
+    assert(data.groups[0].tiles.size()==5 && data.groups[2].tiles[0].app.id==L"10");
+    const reorder::Board next(draft.groups,3,1920,1152);
+    const auto a=original.tile(2,0),b=next.tile(2,1);
+    const auto middle=reorder::Positions::blend(a,b,.5f);
+    assert(middle.X>a.X && middle.X<b.X);
+    checkProjection(!original.project(draft,0,0,original.target({6,6},false)));
+    draft=data;
+    checkProjection(original.project(draft,0,0,original.target({276,165},false,0,0)));
+    assert(draft.groups[0].tiles[1].app.id==L"0");
+    checkProjection(original.project(draft,0,1,original.target({150,165},false,0,1)));
+    assert(draft.groups[0].tiles[0].app.id==L"0");
+    checkProjection(original.project(draft,0,-1,original.target({150,394},true,0)));
+    assert(draft.groups[1].name==L"0");
+    draft=data;
+    checkProjection(original.project(draft,0,0,original.target({436,165},false)));
+    assert(draft.groups[0].tiles[2].app.id==L"0");
+    checkProjection(original.project(draft,0,2,original.target({93,165},false)));
+    assert(draft.groups[0].tiles[0].app.id==L"0");
+    checkProjection(original.project(draft,3,-1,original.target({150,394},true)));
+    assert(draft.groups[1].name==L"3" && !draft.groups[1].columnBreak);
+    assert(draft.groups[3].name==L"2" && draft.groups[3].columnBreak);
+    draft=data;
+    checkProjection(original.project(draft,4,-1,original.target({613,83},true)));
+    assert(draft.groups[2].name==L"4" && draft.groups[2].columnBreak);
+    assert(!draft.groups[3].columnBreak && draft.groups[5].columnBreak);
+    for (int n : {3,4,5}) {
+        draft=data;
+        draft.groups[0].tiles.resize(n+1);
+        draft.groups[2].tiles.resize(n);
+        const reorder::Board start(draft.groups,n,2400,1152);
+        checkProjection(start.project(draft,0,n,{2,0}));
+        const reorder::Board end(draft.groups,n,2400,1152);
+        assert(start.step==end.step && start.step==(n==5?107.f:128.f));
+        assert(start.blocks[1].bounds.Y-end.blocks[1].bounds.Y==start.step);
+        assert(end.blocks[3].bounds.Y-start.blocks[3].bounds.Y==start.step);
+    }
+    std::cout << "PASS insertion, independent preview, intermediate frame, column breaks and row reflow\n";
+}
+
+static void checkLastTile() {
+    using namespace tis;
+    Layout data;
+    data.groups={{L"A",{}},{L"B",{},true},{L"C",{}},{L"Empty",{},true}};
+    data.add(0,{L"one",L"One",{}});
+    data.add(1,{L"two",L"Two",{}});
+    data.add(2,{L"three",L"Three",{}});
+    data.groups[1].tiles[0].scale=135;
+    const reorder::Board board(data.groups,3,1600,1152);
+    auto draft=data;
+    checkProjection(board.project(draft,1,0,{0,0}));
+    assert(draft.groups.size()==3 && draft.index(L"B")==-1);
+    assert(draft.groups[1].name==L"C" && draft.groups[1].columnBreak);
+    assert(draft.groups[2].name==L"Empty" && draft.groups[2].tiles.empty());
+    assert(draft.groups[0].tiles[0].app.id==L"two" && draft.groups[0].tiles[0].scale==135);
+    reorder::Positions start(data.groups,board);
+    const reorder::Positions end(draft.groups,reorder::Board(draft.groups,3,1600,1152));
+    start.advance(end,.5f);
+    start.advance(reorder::Positions(data.groups,board),1.f);
+    assert(start.lookup(data.groups[1],-1).X==board.blocks[1].bounds.X);
+    assert(data.groups.size()==4 && data.groups[1].tiles.size()==1);
+    draft=data;
+    draft.move(0,0,2,1);
+    assert(draft.groups.size()==3 && draft.groups.front().name==L"B" && !draft.groups.front().columnBreak);
+    assert(draft.groups[1].tiles[1].app.id==L"one");
+    draft=data;
+    draft.move(1,0,1,1);
+    assert(draft.groups.size()==4 && draft.groups[1].tiles[0].app.id==L"two");
+    for (const PointF& p:{PointF(120,30),PointF(600,800)}) {
+        draft=data;
+        const auto dest=board.target(p,false,1,0);
+        checkProjection(dest.createGroup && board.project(draft,1,0,dest));
+        assert(draft.groups.size()==4 && draft.index(L"B")==-1);
+        assert(draft.groups.at(draft.index(L"New group")).tiles[0].app.id==L"two");
+    }
+    std::cout << "PASS last tile, column inheritance, existing or new destinations and cancellation\n";
+}
+
+static void checkNewGroup() {
+    using namespace tis;
+    Layout data;
+    for (int i=0;i<4;++i) {
+        data.groups.push_back({std::to_wstring(i),{},i==2});
+        for (int j=0;j<5;++j) {
+            auto id=std::to_wstring(i*5+j);
+            data.add(i,{id,id,{}});
+        }
+    }
+    data.groups[2].tiles[4].scale=135;
+    const reorder::Board board(data.groups,3,1920,1152);
+    Layout draft;
+    auto project=[&](const PointF& p) -> const Layout& {
+        draft=data;
+        const auto dest=board.target(p,false,2,4);
+        checkProjection(dest.createGroup && board.project(draft,2,4,dest));
+        const auto& group=draft.groups[dest.before];
+        assert(group.name==L"New group" && group.tiles.size()==1);
+        assert(group.tiles[0].app.id==L"14" && group.tiles[0].scale==135);
+        assert(draft.groups[draft.index(L"2")].tiles.size()==4 && data.groups[2].tiles.size()==5);
+        const reorder::Board next(draft.groups,3,1920,1152);
+        assert(next.blocks[dest.before].column==dest.destination);
+        assert(next.blocks[draft.index(L"2")].column==1);
+        return draft;
+    };
+    assert(project({200,30}).index(L"New group")==0);
+    assert(project({200,370}).index(L"New group")==1);
+    assert(project({200,880}).index(L"New group")==2);
+    const auto& top=project({600,30});
+    assert(top.groups[2].columnBreak && !top.groups[3].columnBreak);
+    assert(project({1100,300}).groups[4].columnBreak);
+    const auto cell=board.target({410,290},false,2,4);
+    assert(!cell.createGroup && cell.destination==0 && cell.before==5);
+    assert(board.target({25,800},false,2,4).destination<0);
+    assert(board.target({500,800},false,2,4).destination<0);
+    data.groups[0].name=L"new group";
+    const auto dest=board.target({600,900},false,2,4);
+    checkProjection(board.project(data,2,4,dest));
+    assert(data.groups.back().name==L"New group 2");
+    std::cout << "PASS empty space, group names, columns, tile identity and vacant cells\n";
+}
+
+// Every group inside the board, and no group over another.
+static void checkBoard(const tis::reorder::Board& board) {
+    using tis::reorder::Board;
+    for (size_t i=0;i<board.blocks.size();++i) {
+        const auto& a=board.blocks[i];
+        assert(a.bounds.X>=board.left && a.bounds.GetRight()<=board.right);
+        for (size_t j=0;j<i;++j) assert(!Board::overlaps(a.bounds,board.blocks[j].bounds));
+    }
+}
+// The ways the menu may scroll, and what the board does where it may not.
+static void checkScrolling() {
+    using namespace tis;
+    using namespace tis::reorder;
+    const Gdiplus::SizeF screen{1920,1040};
+    const auto groups=[](int count,int tiles,bool ownColumn) {
+        vector<Group> result;
+        for (int i=0;i<count;++i) {
+            result.push_back({L"G"+std::to_wstring(i),{}});
+            result.back().column=ownColumn?i:0;
+            result.back().tiles.resize(static_cast<size_t>(tiles));
+        }
+        return result;
+    };
+    // Six groups, each given a column, on a screen that shows four.
+    const auto six=groups(6,2,true);
+    const Board stacked(six,3,screen,-1);
+    assert(stacked.columns==4 && stacked.reach==0);
+    // Unless the menu scrolls sideways, the columns past the screen stand under the last one.
+    assert(stacked.blocks[4].column==3 && stacked.blocks[5].column==3 && stacked.blocks[5].bounds.Y>stacked.blocks[4].bounds.Y);
+    checkBoard(stacked);
+    const Board wideBoard(six,3,screen,-1,{true,true});
+    for (int i=0;i<6;++i) {
+        assert(wideBoard.blocks[i].column==i && wideBoard.blocks[i].bounds.Y==wideBoard.blocks[0].bounds.Y);
+        assert(wideBoard.blocks[i].bounds.X==wideBoard.left+static_cast<float>(i)*wideBoard.pitch);
+        // What the screen shows is the same either way.
+        if (i<4) assert(wideBoard.blocks[i].bounds.Equals(stacked.blocks[i].bounds));
+    }
+    assert(wideBoard.step==stacked.step && wideBoard.limit==0 && wideBoard.reach==wideBoard.blocks[5].bounds.GetRight()+24-screen.Width && wideBoard.reach>0);
+    checkBoard(wideBoard);
+    // A menu that fits does not scroll, whatever it may do.
+    const Board little(groups(3,2,true),3,screen,-1,{true,true});
+    assert(little.reach==0 && little.limit==0);
+    // Five groups of two rows in one column: more than the screen is high.
+    const auto tall=groups(5,6,false);
+    const Board downward(tall,3,screen,-1);
+    assert(downward.limit>0 && downward.blocks[4].column==0);
+    // Where the menu may not scroll down, a full column continues in the next one, at the same size.
+    const auto onward=Board::fitted(tall,3,screen,-1,{false,false});
+    assert(onward.limit<=0 && onward.step==downward.step && onward.blocks[0].column==0 && onward.blocks[4].column>0);
+    for (const auto& block:onward.blocks) assert(block.bounds.GetBottom()<=screen.Height && block.bounds.GetRight()<=screen.Width);
+    checkBoard(onward);
+    // Thirty such groups do not fit the four columns of the screen.
+    const auto many=groups(30,6,false);
+    // Sideways, the columns go on to the right and nothing gets smaller.
+    const auto across=Board::fitted(many,3,screen,-1,{false,true});
+    assert(across.limit<=0 && across.step==downward.step && across.reach>0 && across.blocks.back().column>3);
+    checkBoard(across);
+    // With no scrolling at all, the tiles get smaller until everything is on screen.
+    const auto fitted=Board::fitted(many,3,screen,-1,{false,false});
+    assert(fitted.limit<=0 && fitted.reach==0 && fitted.step<downward.step && fitted.step>=24);
+    for (const auto& block:fitted.blocks) assert(block.bounds.GetBottom()<=screen.Height && block.bounds.GetRight()<=screen.Width);
+    checkBoard(fitted);
+    // On a small screen, groups given far columns pile up in the last one on screen. When the
+    // smallest tiles are not enough, they give up their columns and fill them one after another.
+    {
+        auto piled=groups(12,2,false);
+        for (int i=0;i<14;++i) {
+            piled.push_back({L"F"+std::to_wstring(i),{}});
+            piled.back().column=1+i;
+            piled.back().tiles.resize(2);
+        }
+        const Gdiplus::SizeF compact{1024,768};
+        const Board kept(piled,3,compact,-1,{false,false},24.f);
+        assert(kept.limit>0 && !kept.packed);
+        const auto all=Board::fitted(piled,3,compact,-1,{false,false});
+        assert(all.packed && all.limit<=0 && all.reach==0 && all.step>=24);
+        for (const auto& block:all.blocks) assert(block.bounds.GetBottom()<=compact.Height && block.bounds.GetRight()<=compact.Width);
+        checkBoard(all);
+        // Where they fit, the places they were given are kept.
+        assert(!Board::fitted(piled,3,screen,-1,{false,false}).packed || Board(piled,3,screen,-1,{false,false},24.f).limit>0);
+    }
+    // Scrolling down, the same groups keep their size and their column.
+    const auto scrolled=Board::fitted(many,3,screen,-1,{true,false});
+    assert(scrolled.step==downward.step && scrolled.limit>0 && scrolled.blocks.back().column==0);
+    // In the menu: the tiles follow the board sideways, and what passes under the side bar cannot be clicked.
+    layout=Layout{};
+    layout.groups=six;
+    for (auto& group:layout.groups) for (size_t i=0;i<group.tiles.size();++i) group.tiles[i].app.id=group.name+L"."+std::to_wstring(i);
+    width=1920;height=1040;dpi=1;offset=0;sideways=0;
+    arrangeHits();
+    const auto first=[] {for (const auto& hit:hits) if (hit.kind==TileHit && hit.group==0 && hit.index==0) return hit.rect;return RectF{};};
+    const auto home=first();
+    assert(reach>0 && limit==0 && home.X==margin && at({home.X+10,home.Y+10}).kind==TileHit);
+    sideways=100;
+    arrangeHits();
+    assert(first().X==home.X-100 && first().Y==home.Y && at({home.X-90,home.Y+10}).kind==Nothing && at({home.X+2,home.Y+10}).kind==TileHit);
+    sideways=1e6f;
+    arrangeHits();
+    assert(sideways==reach);
+    // The last column is then on screen.
+    for (const auto& hit:hits) if (hit.kind==TileHit && hit.group==5) assert(hit.rect.X>=rail && hit.rect.GetRight()<=width);
+    layout.style.scrollHorizontal=false;
+    arrangeHits();
+    assert(reach==0 && sideways==0 && first().X==home.X);
+    layout=Layout{};
+    sideways=0;
+    std::cout << "PASS scrolling: sideways columns, stacking, next column, smaller tiles, packing, hits and the side bar\n";
+}
+static void checkFlexibleLayout() {
+    using namespace tis;
+    using namespace tis::reorder;
+    auto group=[](PCWSTR name,int count,GroupPosition pos) {
+        Group g{name,{}};
+        g.position=pos;
+        for (int i=0;i<count;++i) {
+            const auto id=g.name+std::to_wstring(i);
+            g.tiles.push_back({{id,id,{}},id,{}});
+        }
+        return g;
+    };
+    const auto verify=checkBoard;
+    for (int n:{3,4,5}) {
+        Layout data;
+        data.groups={group(L"A",1,{0}),group(L"B",2,{n,0,1}),group(L"C",n+1,{2*n,0,2})};
+        const Board b(data.groups,n,1920,1040);
+        verify(b);
+        assert(b.blocks[0].bounds.Width==b.step-4 && b.blocks[1].bounds.Width==2*b.step-4);
+        assert(b.blocks[2].bounds.Width==b.span);
+        // Within its own width a group takes the tile dropped beside its last one.
+        const auto joined=b.tileTarget({b.left+b.step+8,160},-1,-1);
+        assert(joined.destination==0 && joined.vacant && joined.slot==1 && joined.before==1);
+        // Past that width the space is free, and a tile dropped there starts a group.
+        assert(b.tileTarget({b.left+static_cast<float>(n)*b.step+8,160},-1,-1).destination<0);
+        const auto dest=b.target({b.left+b.step+25,81+2*b.slotHeight()},true,2);
+        auto draft=data;
+        checkProjection(b.project(draft,2,-1,dest));
+        const Board next(draft.groups,n,1920,1040);
+        verify(next);
+        const auto& c=next.blocks[draft.index(L"C")].bounds;
+        assert(c.X==b.left+b.step && c.Y==Board::top+2*b.slotHeight());
+        const auto lastCell=static_cast<int>((b.right-b.left-b.blocks[0].bounds.Width)/b.step);
+        for (int cell=0;cell<=lastCell;++cell) {
+            const auto x=b.left+static_cast<float>(cell)*b.step;
+            const auto empty=b.target({x+25,81+3*b.slotHeight()},true,0);
+            assert(empty.destination>=0 && b.horizontal(empty.place)==x);
+        }
+        assert(next.blocks[draft.index(L"B")].place==b.blocks[1].place);
+        assert(next.blocks[draft.index(L"A")].place==b.blocks[0].place);
+        const auto beside=b.target({b.left+b.step+25,81},true,1);
+        draft=data;
+        checkProjection(b.project(draft,1,-1,beside));
+        const Board closer(draft.groups,n,1920,1040);
+        verify(closer);
+        assert(closer.blocks[draft.index(L"B")].bounds.X==b.left+b.step+b.gutter);
+        assert(closer.blocks[draft.index(L"C")].place==b.blocks[2].place);
+    }
+    Layout data;
+    data.groups={group(L"First",1,{0}),group(L"Second",1,{1,0,1}),
+                 group(L"Below",1,{0,1,0,1}),group(L"Far",1,{8,3,2,3}),
+                 group(L"Lift",4,{6,0,2})};
+    const Board initial(data.groups,3,1920,1040);
+    verify(initial);
+    const auto target=initial.target({111,81},true,4);
+    auto draft=data;
+    checkProjection(initial.project(draft,4,-1,target));
+    const Board pushed(draft.groups,3,1920,1040);
+    verify(pushed);
+    const auto atName=[&](PCWSTR name) {return pushed.blocks[draft.index(name)].bounds;};
+    assert(atName(L"Lift").X==initial.left && atName(L"Lift").Y==Board::top);
+    assert(atName(L"First").X==initial.left+initial.pitch);
+    assert(atName(L"Below").X==atName(L"First").X && atName(L"Second").X>atName(L"First").GetRight());
+    assert(atName(L"Far").X==initial.blocks[3].bounds.X && atName(L"Far").Y==initial.blocks[3].bounds.Y);
+    Positions moving(data.groups,initial);
+    const Positions final(draft.groups,pushed);
+    moving.advance(final,.5f);
+    assert(moving.lookup(data.groups[0],0).X==initial.left+initial.pitch*.5f);
+    moving.advance(Positions(data.groups,initial),1.f);
+    assert(moving.lookup(data.groups[0],0).X==initial.left && data.groups[0].position.cell==0);
+    const auto secondX=atName(L"Second").X;
+    draft.remove(draft.index(L"First"),L"First0");
+    const Board hole(draft.groups,3,1920,1040);
+    assert(hole.blocks[draft.index(L"Second")].bounds.X==secondX);
+    for (const int widthPixels:{640,800,1024,1280,1600,1920})
+        verify(Board(draft.groups,3,static_cast<float>(widthPixels),800));
+
+    data.groups={group(L"Edge",3,{9,0,3}),group(L"Drop",3,{0})};
+    const Board wide(data.groups,3,1920,1040);
+    checkProjection(wide.project(data,1,-1,wide.target({1479,81},true,1)));
+    const Board edge(data.groups,3,1920,1040);
+    verify(edge);
+    assert(edge.blocks[data.index(L"Edge")].bounds.Y==Board::top+wide.slotHeight());
+
+    data.groups={group(L"Small",1,{0}),group(L"Next",1,{1,0,1}),group(L"Source",2,{6,0,2})};
+    const Board before(data.groups,3,1920,1040);
+    checkProjection(before.project(data,2,0,{0,1}));
+    const Board expanded(data.groups,3,1920,1040);
+    verify(expanded);
+    assert(expanded.blocks[0].bounds.Width==2*before.step-4);
+    assert(expanded.blocks[1].bounds.X==before.left+2*before.step+before.gutter);
+    assert(expanded.blocks[2].place==before.blocks[2].place);
+    std::cout << "PASS dynamic widths, tile snap, multi-row push, animated chain, holes and overflow\n";
+}
+
+static void checkRowAlignment() {
+    using namespace tis;
+    using namespace tis::reorder;
+    auto group=[](PCWSTR name,int count,GroupPosition pos) {
+        Group g{name,{}};
+        g.position=pos;
+        for (int i=0;i<count;++i) {
+            const auto id=g.name+std::to_wstring(i);
+            g.tiles.push_back({{id,id,{}},id,{}});
+        }
+        return g;
+    };
+    for (int n:{3,4,5}) for (const float viewWidth:{1280.f,1600.f,1920.f}) {
+        // A two-row group on the left puts Low between the regular slots.
+        // Moved starts on the slot just above, then just below that row.
+        const GroupPosition low{0,2,0,1};
+        for (const int slot:{1,2}) for (const float jitter:{-20.f,0.f,20.f}) {
+            Layout data;
+            data.groups={group(L"Tall",n+1,{0}),group(L"Low",n,low),
+                         group(L"Top",n,{n,0,1}),group(L"Moved",n,{n,slot,1,slot})};
+            const Board b(data.groups,n,viewWidth,1040);
+            if (b.columns<2) continue; // No room beside the left column.
+            const auto& from=b.blocks[3].bounds;
+            const auto dest=b.target({from.X+25,b.blocks[1].bounds.Y+25+jitter},true,3);
+            if (dest.place.rows!=low.rows || dest.place.headers!=low.headers)
+                std::cerr << "Row unreachable: " << n << " tiles, width " << viewWidth << ", slot " << slot
+                          << ", jitter " << jitter << '\n';
+            checkProjection(dest.place==GroupPosition{n,low.rows,1,low.headers});
+            auto draft=data;
+            checkProjection(b.project(draft,3,-1,dest));
+            const Board next(draft.groups,n,viewWidth,1040);
+            assert(next.blocks[draft.index(L"Moved")].bounds.Y==next.blocks[draft.index(L"Low")].bounds.Y);
+            for (const auto name:{L"Tall",L"Low",L"Top"})
+                assert(next.blocks[draft.index(name)].place==b.blocks[data.index(name)].place);
+            // The foot of Tall stays a usable row when nothing is under it.
+            data.groups.erase(data.groups.begin()+1);
+            const Board open(data.groups,n,viewWidth,1040);
+            const auto atFoot=open.target({from.X+25,b.blocks[1].bounds.Y+25+jitter},true,2);
+            checkProjection(atFoot.place==GroupPosition{n,low.rows,1,low.headers});
+        }
+    }
+    // A neighbour's row must not cut through the group under the pointer.
+    Layout data;
+    data.groups={group(L"Tall",4,{0}),group(L"Under",3,{3,1,1,1}),group(L"Moved",3,{6,0,2})};
+    const Board b(data.groups,3,1920,1040);
+    const auto below=b.target({b.blocks[1].bounds.X+25,b.top+2*b.slotHeight()-40+25},true,2);
+    checkProjection(below.place==GroupPosition{3,2,1,2});
+    std::cout << "PASS shared rows between columns, short vertical moves and uncut neighbours\n";
+}
+
+static void checkEmptyPlaces() {
+    using namespace tis;
+    using namespace tis::reorder;
+    const auto tiles=[](std::initializer_list<PCWSTR> ids) {
+        vector<Tile> result;
+        for (const auto id:ids) result.push_back({{id,id,{}},id,{}});
+        return result;
+    };
+    // A group in reading order, with an underscore for each empty place.
+    const auto picture=[](const vector<Tile>& group,int across) {
+        wstring text;
+        const auto at=places(group,across);
+        int next=0;
+        for (size_t i=0;i<at.size();++i) {
+            text.append(static_cast<size_t>(at[i]-next),L'_');
+            text+=group[i].app.id;
+            next=at[i]+1;
+        }
+        return text;
+    };
+    // Empty places come before the tile that stores them. A row left empty takes no room.
+    auto stored=tiles({L"a",L"b",L"c"});
+    stored[1].skip=1;stored[2].skip=7;
+    assert((places(stored,3)==vector<int>{0,2,4}));
+    stored[0].skip=5;
+    assert((places(stored,3)==vector<int>{2,4,6}));
+
+    const int n=4;
+    Layout data;
+    data.groups={{L"G",tiles({L"a",L"b",L"c"})},{L"S",tiles({L"p",L"q",L"r"}),true}};
+    const auto board=[&] {return Board(data.groups,n,1920,1040);};
+    // A point of a place of a group: "along" is how far across the place, from 0 to 1.
+    const auto point=[&](int g,int place,float along=.5f) {
+        const auto b=board();
+        const auto& r=b.blocks[g].bounds;
+        return PointF{r.X+(static_cast<float>(place%n)+along)*b.step,r.Y+56+(static_cast<float>(place/n)+.5f)*b.step};
+    };
+    const auto drop=[&](int g,int i,const PointF& p) {
+        const auto b=board();
+        return b.project(data,g,i,b.target(p,false,g,i));
+    };
+    const auto& group=data.groups[0].tiles;
+    const auto& other=data.groups[1].tiles;
+    // One place further than the last tile: it lands there and an empty place stays behind it.
+    const auto start=board();
+    auto vacant=start.target(point(0,3),false,0,2);
+    assert(vacant.destination==0 && vacant.vacant && vacant.slot==3 && !vacant.createGroup);
+    checkProjection(drop(0,2,point(0,3)));
+    assert(picture(group,n)==L"ab_c" && group[2].skip==1);
+    const auto wide=board();
+    assert(wide.tile(0,2).X==wide.blocks[0].bounds.X+3*wide.step && wide.blocks[0].bounds.Width==4*wide.step-4);
+    assert(wide.tile(0,1).X==start.tile(0,1).X);
+    // On the empty place: nothing else moves, and the place it leaves stays empty.
+    checkProjection(drop(0,1,point(0,2)));
+    assert(picture(group,n)==L"a_bc" && group[1].skip==1 && group[2].skip==0);
+    // On its own place nothing changes.
+    checkProjection(!drop(0,1,point(0,2)));
+    assert(picture(group,n)==L"a_bc");
+    // On the edge of a tile it is an insertion, as before: the rest shifts by one place, the
+    // empty place stays, and the group the tile comes from closes up.
+    auto edge=board().target(point(0,2,.1f),false,1,1);
+    assert(edge.destination==0 && !edge.vacant && edge.slot==2 && edge.before==1);
+    checkProjection(drop(1,1,point(0,2,.1f)));
+    assert(picture(group,n)==L"a_qbc" && picture(other,n)==L"pr");
+    assert(board().blocks[0].bounds.Height==2*board().step+Board::headerStep-Board::spacingY);
+    // From another group onto an empty place: the place it leaves there stays empty too.
+    checkProjection(drop(1,0,point(0,1)));
+    assert(picture(group,n)==L"apqbc" && picture(other,n)==L"_r" && other[0].skip==1);
+    // An insertion inside a group closes the place left. The empty place stays among the others.
+    data.groups[0].tiles=tiles({L"a",L"b",L"c"});
+    data.groups[0].tiles[1].skip=1;
+    checkProjection(drop(0,0,point(0,3,.9f)));
+    assert(picture(group,n)==L"_bca");
+    // The title still sends a tile to the end of its group, which closes up.
+    checkProjection(board().project(data,0,0,board().target({board().blocks[0].bounds.X+20,board().blocks[0].bounds.Y+20},false,0,0)));
+    assert(picture(group,n)==L"_cab");
+
+    // One more row under a full one, as long as nothing stands there.
+    Layout rows;
+    rows.groups={{L"G",tiles({L"a",L"b",L"c"})}};
+    const Board full(rows.groups,3,1920,1040);
+    const auto& r=full.blocks[0].bounds;
+    const PointF under{r.X+1.5f*full.step,r.Y+56+1.5f*full.step};
+    const auto lower=full.target(under,false,0,2);
+    assert(lower.destination==0 && lower.vacant && lower.slot==4);
+    checkProjection(full.project(rows,0,2,lower));
+    assert(picture(rows.groups[0].tiles,3)==L"ab__c" && rows.groups[0].tiles[2].skip==2);
+    assert(Board(rows.groups,3,1920,1040).blocks[0].bounds.Height==2*full.step+Board::headerStep-Board::spacingY);
+    // With a group right below, that row is not free: the tile starts a group, as before.
+    rows.groups={{L"G",tiles({L"a",L"b",L"c"})},{L"S",tiles({L"p",L"q",L"r"})}};
+    const Board stacked(rows.groups,3,1920,1040);
+    const auto& top=stacked.blocks[0].bounds;
+    assert(stacked.blocks[1].bounds.X==top.X && stacked.blocks[1].bounds.Y>top.GetBottom());
+    const auto between=stacked.target({top.X+1.5f*stacked.step,top.GetBottom()+6},false,0,2);
+    assert(between.createGroup && !between.vacant);
+    std::cout << "PASS empty places: stored rows, drop on a free place, insertion, origin, extra row and neighbours\n";
+}
+
+static std::vector<tis::Tile> folderTiles(int count) {
+    std::vector<tis::Tile> tiles;
+    for (int i=0;i<count;++i) {
+        const auto id=L"t"+std::to_wstring(i);
+        tiles.push_back({{id,id,{}},id,{}});
+    }
+    return tiles;
+}
+static std::vector<tis::Group> plainGroup(int count) {return {{L"",folderTiles(count)}};}
+static void checkFolderGrid() {
+    using tis::FolderGrid;
+    using Gdiplus::PointF;
+    for (const float height:{600.f,1040.f}) for (const int count:{2,3,7,30,120}) {
+      for (const PointF& icon:{PointF{960,height/2},PointF{148,174},PointF{1840,80},PointF{148,height},PointF{1840,height}}) {
+        const FolderGrid grid(plainGroup(count),tis::reorder::Board({},3,1920,height),icon);
+        const auto& card=grid.card;
+        // On screen, clear of the sidebar, and off centre only against an edge.
+        assert(card.X>=58 && card.Y>=12 && card.GetRight()<=1908.5f && card.GetBottom()<=height-11.5f);
+        assert(std::abs(card.X+card.Width/2-icon.X)<=1 || card.X==58 || card.GetRight()>1907);
+        assert(std::abs(card.Y+card.Height/2-icon.Y)<=1 || card.Y==12 || card.GetBottom()>height-13);
+        assert(card.Contains(grid.origin));
+        for (int i=0;i<count;++i) {
+            const auto r=grid.tile(i);
+            assert(grid.card.Contains(r) && grid.at({r.X+3,r.Y+3})==i);
+        }
+      }
+    }
+}
+
+// Neighbours give way in a row as in a group. Rows may stay partly filled.
+static void checkFolderRows() {
+    using namespace tis;
+    for (const int across:{3,4,5}) for (int count=2;count<=across;++count) {
+        Layout group;
+        group.groups={{L"A",folderTiles(count)}};
+        const reorder::Board board(group.groups,across,1920,1040);
+        const FolderGrid grid(plainGroup(count),board,{900,500});
+        assert(grid.board.blocks[0].lines==std::vector<int>{count} && grid.board.step==board.step);
+        const auto first=board.tile(0,0),cell=grid.tile(0);
+        for (int lifted=0;lifted<count;++lifted) for (int column=0;column<count*static_cast<int>(board.step)-5;column+=7) {
+            const auto x=static_cast<float>(column);
+            auto draft=group;
+            board.project(draft,0,lifted,board.target({first.X+x,first.Y+60},false,0,lifted));
+            Layout folder;
+            folder.groups=grid.groups;
+            grid.board.project(folder,0,lifted,grid.target({cell.X+x,cell.Y+60},false,0,lifted));
+            assert(folder.groups.size()==1);
+            for (int i=0;i<count;++i)
+                assert(folder.groups[0].tiles[i].app.id==draft.groups[0].tiles[i].app.id && !folder.groups[0].tiles[i].newRow);
+        }
+    }
+    const reorder::Board board({},3,1920,1040);
+    const PointF icon{900,500};
+    auto groups=plainGroup(5);
+    // Letters name the tiles, bars separate the rows.
+    const auto text=[&] {
+        wstring all;
+        const auto lines=FolderGrid(groups,board,icon).board.blocks[0].lines;
+        for (int i=0;i<static_cast<int>(groups[0].tiles.size());++i) {
+            if (i && !reorder::cell(lines,i).column) all+=L'|';
+            all+=groups[0].tiles[i].app.id.back();
+        }
+        return all;
+    };
+    const auto drag=[&](int lifted,int row,float columns,float rows=0) {
+        const FolderGrid grid(groups,board,icon);
+        const FolderGrid still(groups,board,icon,&grid,{264,76});
+        const auto first=still.tile(0),before=grid.tile(0);
+        assert(std::abs(first.X-before.X)<=1 && std::abs(first.Y-before.Y)<=1); // Nothing jumps at the start.
+        const PointF p{first.X+columns*still.board.step,first.Y+(static_cast<float>(row)+.5f+rows)*still.board.step};
+        Layout draft;
+        draft.groups=groups;
+        still.board.project(draft,0,lifted,still.target(p,false,0,lifted));
+        groups=std::move(draft.groups);
+        assert(groups.size()==1);
+        const FolderGrid result(groups,board,icon);
+        for (const int length:result.board.blocks[0].lines) assert(length>0 && length<=3);
+    };
+    assert(text()==L"012|34");
+    drag(0,1,2.5f);         assert(text()==L"12|340"); // The first row stays short.
+    drag(4,1,1.5f,.5f);     assert(text()==L"12|34|0"); // Below the last row.
+    drag(0,0,.5f,-.5f);     assert(text()==L"1|2|34|0"); // Above the first one.
+    drag(2,1,.5f,.5f);      assert(text()==L"1|2|3|4|0"); // Between two rows.
+    drag(4,0,1.5f);         assert(text()==L"10|2|3|4");
+    drag(4,0,1.1f);         assert(text()==L"140|2|3");
+    drag(3,0,.1f);          assert(text()==L"214|0|3"); // A full row pushes its last tile on.
+    drag(4,2,.5f,.5f);      assert(text()==L"214|0|3"); // Alone in its row already.
+    const FolderGrid grid(groups,board,icon);
+    assert(grid.below(2)==3 && grid.below(3)==4 && grid.below(4)==4 && grid.above(4)==3 && grid.above(3)==0 && grid.above(0)==0);
+    // More tiles per row: full rows flow on, chosen starts stay.
+    const FolderGrid wide(groups,reorder::Board({},5,1920,1040),icon);
+    assert(wide.board.blocks[0].lines==(std::vector<int>{4,1}));
+    std::cout << "PASS folder rows, insertion rule, overflow and keyboard cells\n";
+}
+
+// Groups of a folder follow the menu: creation in free space, moves by title,
+// and the same places once stored and opened again.
+static void checkFolderGroups() {
+    using namespace tis;
+    const reorder::Board menu({},3,1920,1040);
+    const PointF icon{900,500};
+    Tile folder;
+    folder.app.id=L"folder:1";
+    folder.children=folderTiles(5);
+    folder.children[2].newRow=true; // 01|234
+    const auto drag=[&](int group,int index,const std::function<PointF(const FolderGrid&)>& where) {
+        const FolderGrid grid(folderGroups(folder),menu,icon);
+        const FolderGrid still(folderGroups(folder),menu,icon,&grid,{420,320});
+        Layout draft;
+        draft.groups=still.groups;
+        if (!still.board.project(draft,group,index,still.target(where(still),index<0,group,index))) return false;
+        const FolderGrid proposal(still,std::move(draft.groups));
+        storeGroups(folder,proposal.ordered());
+        // Reopening shows the groups where they were dropped, relative to each other.
+        const FolderGrid opened(folderGroups(folder),menu,icon);
+        const auto shown=proposal.ordered();
+        assert(opened.groups.size()==shown.size());
+        for (size_t i=0;i<shown.size();++i) for (size_t j=0;j<shown.size();++j) {
+            const auto at=[&](const FolderGrid& g,const wstring& name) {
+                for (size_t k=0;k<g.groups.size();++k) if (g.groups[k].name==name) return g.board.blocks[k].bounds;
+                assert(false);
+                return RectF{};
+            };
+            const auto a=at(proposal,shown[i].name),b=at(proposal,shown[j].name);
+            const auto c=at(opened,shown[i].name),d=at(opened,shown[j].name);
+            assert(std::abs(a.X-b.X-c.X+d.X)<1 && std::abs(a.Y-b.Y-c.Y+d.Y)<1);
+        }
+        return true;
+    };
+    const auto text=[&] {
+        wstring all;
+        for (const auto& group:folderGroups(folder)) {
+            all+=L"["+group.name+L":";
+            for (const auto& tile:group.tiles) all+=(tile.newRow?L"|":L"")+tile.app.id.substr(1);
+            all+=L']';
+        }
+        return all;
+    };
+    const auto beside=[](const FolderGrid& g) {
+        const auto r=g.board.blocks[0].bounds;
+        return PointF{r.GetRight()+g.shift.X+90,r.Y+g.shift.Y+90};
+    };
+    const auto under=[](const FolderGrid& g) {
+        const auto r=g.board.blocks[0].bounds;
+        return PointF{r.X+g.shift.X+40,r.GetBottom()+g.shift.Y+100};
+    };
+    assert(text()==L"[:01|234]");
+    bool done=drag(0,0,beside);
+    assert(done && text()==L"[:1|234][New group:0]");
+    done=drag(0,3,under);
+    assert(done && folder.sections.size()==3 && folder.children.size()==5);
+    // Joining a group through its title, which becomes its last tile.
+    int target=0;
+    const auto title=[&target](const FolderGrid& g) {const auto r=g.heading(target);return PointF{r.X+30,r.Y+20};};
+    int source=-1;
+    const auto find=[&](const wstring& id) {
+        const auto all=folderGroups(folder);
+        for (int g=0;g<static_cast<int>(all.size());++g) for (int i=0;i<static_cast<int>(all[g].tiles.size());++i)
+            if (all[g].tiles[i].app.id==id) return std::pair{g,i};
+        return std::pair{-1,-1};
+    };
+    source=find(L"t4").first;
+    target=find(L"t0").first;
+    done=drag(source,0,title);
+    assert(done && folder.sections.size()==2 && find(L"t4").first==find(L"t0").first && find(L"t4").second==1);
+    // Moving a whole group by its title. The tiles stay together.
+    source=find(L"t0").first;
+    done=drag(source,-1,[&](const FolderGrid& g) {
+        const auto r=g.board.blocks[1-source].bounds;
+        return PointF{r.X+g.shift.X+25,r.GetBottom()+g.shift.Y+40};
+    });
+    assert(done && text()==L"[:1|23][New group:04]");
+    const auto placed=FolderGrid(folderGroups(folder),menu,icon);
+    assert(placed.board.blocks[1].bounds.Y>placed.board.blocks[0].bounds.Y);
+    // The last tile leaves a group, and the group disappears.
+    done=drag(1,1,[](const FolderGrid& g) {const auto r=g.tile(0,0);return PointF{r.X+4,r.Y+r.Height/2};});
+    assert(done && text()==L"[:41|23][New group:0]");
+    done=drag(1,0,[](const FolderGrid& g) {const auto r=g.tile(0,0);return PointF{r.X+4,r.Y+r.Height/2};});
+    assert(done && folder.sections.empty() && text()==L"[:04123]");
+    // Crowded folders stay on screen, with every group apart.
+    std::vector<Group> many;
+    for (int i=0;i<14;++i) {
+        many.push_back({L"G"+to_wstring(i),{}});
+        for (int j=0;j<=i%7;++j) {const auto id=L"g"+to_wstring(i)+L"."+to_wstring(j);many.back().tiles.push_back({{id,id,{}},{},{}});}
+    }
+    for (const auto& size:{SizeF{1920,1040},SizeF{1280,680},SizeF{1000,560}}) {
+        const FolderGrid grid(many,reorder::Board({},4,size.Width,size.Height),{200,200});
+        assert(grid.card.X>=58 && grid.card.Y>=12 && grid.card.GetRight()<=size.Width-11.5f && grid.card.GetBottom()<=size.Height-11.5f);
+        for (size_t i=0;i<many.size();++i) for (size_t j=0;j<i;++j)
+            assert(!grid.board.blocks[i].bounds.IntersectsWith(grid.board.blocks[j].bounds));
+    }
+    std::cout << "PASS folder groups: creation, joining, moves by title, removal, reopening and crowded cards\n";
+}
+
+// A chosen image replaces the miniatures. The zoom applies to both.
+static void checkFolderIcon() {
+    using namespace tis;
+    const auto solid=[](unsigned color) {
+        auto image=std::make_shared<Bitmap>(64,64,PixelFormat32bppPARGB);
+        Graphics g(image.get());
+        g.Clear(Color(0xff000000|color));
+        return image;
+    };
+    Tile folder;
+    folder.app.id=L"folder:1";
+    folder.children={Tile{{L"c0",L"c0",{}},{},{}},Tile{{L"c1",L"c1",{}},{},{}}};
+    images[key(folder.children[0])]=images[key(folder.children[1])]=solid(0xff0000);
+    const auto count=[&](unsigned color) {
+        Bitmap bitmap(124,124,PixelFormat32bppPARGB);
+        {Graphics g(&bitmap);paintTile(g,folder,RectF(0,0,124,124),false);}
+        int found=0;
+        for (int y=0;y<124;++y) for (int x=0;x<124;++x) {
+            Color pixel;
+            assert(bitmap.GetPixel(x,y,&pixel)==Ok);
+            if ((pixel.GetValue()&0xffffffu)==color) ++found;
+        }
+        return found;
+    };
+    folder.scale=100; // Explicit: the comparison must not depend on the default zoom.
+    const int normal=count(0xff0000);
+    folder.scale=50;
+    const int reduced=count(0xff0000);
+    assert(normal>1500 && reduced>200 && reduced<normal/2);
+    folder.scale=0;
+    folder.image=L"image";
+    assert(count(0xff0000)==0); // Still loading.
+    images[key(folder)]=solid(0x00ff00);
+    assert(count(0x00ff00)>3000 && count(0xff0000)==0);
+    images[key(folder)]={};
+    assert(count(0xff0000)>800); // An unreadable file falls back to the contents.
+    assert(TileTip::text(Appearance{},folder).empty());
+    folder.title=L"Tools";
+    assert(TileTip::text(Appearance{},folder)==L"Tools");
+    images.clear();
+    miniatures.clear();
+    std::cout << "PASS folder image, miniatures, zoom, fallback and tooltip\n";
+}
+
+// The open card uses its own fill, then the general one, then the menu tint.
+static void checkFolderFill() {
+    using namespace tis;
+    const auto previous=layout;
+    layout={};
+    Tile folder;
+    folder.app.id=L"folder:1";
+    folder.children={Tile{{L"c0",L"c0",{}},{},{}},Tile{{L"c1",L"c1",{}},{},{}}};
+    layout.groups.push_back({L"Test",{folder}});
+    auto& tile=layout.groups[0].tiles[0];
+    folderView=std::make_unique<FolderView>(FolderView{tile.app.id,folderGrid(tile)});
+    const auto fill=[] {
+        Bitmap bitmap(32,32,PixelFormat32bppARGB);
+        {
+            Graphics g(&bitmap);
+            g.TranslateTransform(-folderView->grid.card.X,-folderView->grid.card.Y);
+            drawCard(g);
+        }
+        Color pixel;
+        assert(bitmap.GetPixel(8,8,&pixel)==Ok);
+        return pixel.GetValue();
+    };
+    layout.style.tint=0x0000ff; layout.style.shade=100;
+    assert(fill()==0xff0000ff);
+    layout.style.folderColor=0x00ff00; layout.style.folderOpacity=100;
+    assert(fill()==0xff00ff00);
+    tile.folderColor=0xff0000; tile.folderOpacity=100;
+    assert(fill()==0xffff0000);
+    tile.folderOpacity=20;
+    assert((fill()>>24u)==51u);
+    auto edited=tile;
+    edited.folderColor=0xffffff; edited.folderOpacity=100;
+    tilePreview=TilePreview{edited,{}};
+    assert(fill()==0xffffffff); // Live preview.
+    tilePreview.reset();
+    folderView.reset();
+    layout=previous;
+    images.clear();
+    std::cout << "PASS open folder fill, general setting, menu tint and preview\n";
+}
+
+// Real mouse and keyboard messages on a hidden window, with a temporary store.
+static void checkFolderGestures() {
+    using namespace tis;
+    const auto oldLayout=layout;
+    const auto oldStore=storeFile;
+    WNDCLASSW wc{};
+    wc.lpfnWndProc=procedure;
+    wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=L"TileinStart.FolderTest";
+    checkProjection(RegisterClassW(&wc)!=0);
+    hwnd=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,1920,1040,nullptr,nullptr,wc.hInstance,nullptr);
+    checkProjection(hwnd!=nullptr);
+    storeFile=fs::temp_directory_path()/(L"tis-folder-"+to_wstring(GetCurrentProcessId())+L".json");
+    width=1920;height=1040;dpi=1;offset=0;fade.open=true;fade.phase=1;
+    layout=Layout{};
+    layout.initialized=true;
+    layout.groups={{L"A",{}},{L"B",{},true}};
+    for (const auto name:{L"a0",L"a1",L"a2",L"a3"}) layout.add(0,{name,name,{}});
+    layout.add(1,{L"b0",L"b0",{}});
+    const auto send=[](UINT message,const PointF& p) {
+        SendMessageW(hwnd,message,0,MAKELPARAM(static_cast<int>(p.X),static_cast<int>(p.Y)));
+    };
+    const auto settle=[] {
+        const auto start=Clock::now();
+        while (millis(start)<2000 && (gesture || (folderView && (folderView->ticking || !folderView->open)))) {
+            MSG msg{};
+            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            Sleep(5);
+        }
+        assert(!gesture);
+    };
+    const auto center=[](int g,int i) {
+        arrangeHits();
+        const auto h=std::find(hits.begin(),hits.end(),Hit{TileHit,g,i});
+        checkProjection(h!=hits.end());
+        return PointF{h->rect.X+h->rect.Width/2,h->rect.Y+h->rect.Height/2};
+    };
+    const auto drag=[&](const PointF& from,const PointF& to) {
+        send(WM_LBUTTONDOWN,from);
+        send(WM_MOUSEMOVE,{from.X+9,from.Y});
+        send(WM_MOUSEMOVE,to);
+    };
+    const auto cell=[](int i) {
+        const auto r=folderView->grid.tile(i);
+        return PointF{r.X+r.Width/2,r.Y+r.Height/2};
+    };
+    // The border of a tile still reorders, its middle makes a folder.
+    auto to=center(0,2);
+    drag(center(0,0),{to.X+50,to.Y});
+    assert(gesture->target.onto<0);
+    send(WM_MOUSEMOVE,to);
+    assert(gesture->target.onto==2 && layout.groups[0].tiles.size()==4);
+    SendMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
+    settle();
+    assert(layout.groups[0].tiles.size()==4 && !fs::exists(storeFile));
+    drag(center(0,0),to);
+    send(WM_LBUTTONUP,to);
+    settle();
+    assert(layout.groups[0].tiles.size()==3 && layout.groups[0].tiles[1].children.size()==2);
+    // Add the only tile of another group. That group disappears.
+    to=center(0,1);
+    drag(center(1,0),to);
+    send(WM_LBUTTONUP,to);
+    settle();
+    assert(layout.groups.size()==1 && layout.groups[0].tiles[1].children.size()==3);
+    assert(Layout::load(storeFile).groups[0].tiles[1].children[2].app.id==L"b0");
+    // Click to open, click elsewhere to close.
+    const auto click=[&](const PointF& p) {send(WM_LBUTTONDOWN,p);send(WM_LBUTTONUP,p);};
+    click(center(0,1));
+    assert(folderOpen() && folderView->phase<1);
+    settle();
+    assert(folderOpen() && folderView->phase==1);
+    click({folderView->grid.card.X-30,folderView->grid.card.Y});
+    assert(folderView && !folderOpen());
+    settle();
+    assert(!folderView && fade.open);
+    click(center(0,1));
+    settle();
+    // Move the first tile to the end of the folder, then cancel another move.
+    drag(cell(0),cell(2));
+    send(WM_LBUTTONUP,cell(2));
+    settle();
+    const auto ids=[] {
+        wstring all;
+        for (const auto& t:layout.groups[0].tiles[1].children) all+=t.app.id;
+        return all;
+    };
+    assert(ids()==L"a0b0a2");
+    drag(cell(0),cell(1));
+    SendMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
+    assert(folderOpen());
+    settle();
+    assert(ids()==L"a0b0a2");
+    // Drop below the only row, cancel at the same place, then restore the row.
+    const auto rows=[] {return layout.groups[0].tiles[1].children;};
+    const auto below=[&](int i) {
+        const auto p=cell(i);
+        return PointF{p.X,p.Y+folderView->grid.board.step*.6f};
+    };
+    auto spot=below(0);
+    drag(cell(2),spot);
+    assert(folderView->grid.board.blocks[0].lines==(std::vector<int>{2,1}) && !rows()[2].newRow);
+    SendMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
+    settle();
+    assert(folderView->grid.board.blocks[0].lines==std::vector<int>{3} && !rows()[2].newRow && GetCapture()!=hwnd);
+    spot=below(0);
+    drag(cell(2),spot);
+    send(WM_LBUTTONUP,spot);
+    settle();
+    assert(ids()==L"a0b0a2" && folderView->grid.board.blocks[0].lines==(std::vector<int>{2,1}));
+    assert(Layout::load(storeFile).groups[0].tiles[1].children[2].newRow);
+    focusChild(1);
+    SendMessageW(hwnd,WM_KEYDOWN,VK_DOWN,0);
+    assert(focus.child==2);
+    SendMessageW(hwnd,WM_KEYDOWN,VK_UP,0);
+    assert(focus.child==0);
+    spot=cell(1);
+    spot.X+=folderView->grid.board.step;
+    drag(cell(2),spot);
+    send(WM_LBUTTONUP,spot);
+    settle();
+    assert(ids()==L"a0b0a2" && folderView->grid.board.blocks[0].lines==std::vector<int>{3} && !rows()[2].newRow);
+    // Free space inside the card makes a group, as in the menu.
+    spot=cell(1);
+    spot.X+=folderView->grid.board.step*2.4f;
+    drag(cell(2),spot);
+    assert(folderView->grid.groups.size()==2 && rows().size()==3);
+    SendMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
+    settle();
+    assert(folderOpen() && folderView->grid.groups.size()==1);
+    spot=cell(2);
+    spot.X+=folderView->grid.board.step*1.4f;
+    drag(cell(2),spot);
+    send(WM_LBUTTONUP,spot);
+    settle();
+    const auto saved=[] {return Layout::load(storeFile).groups[0].tiles[1].sections;};
+    assert(folderOpen() && saved().size()==2 && saved()[1].name==L"New group" && saved()[1].count==1);
+    // Its title renames it in place, then moves it.
+    const auto heading=[] {const auto r=folderView->grid.heading(1);return PointF{r.X+20,r.Y+20};};
+    click(heading());
+    assert(editing && editing->folder==folderView->id && editing->group==1);
+    SetWindowTextW(editing->field,L"Games");
+    finishTitle(EndEdit::Accept);
+    assert(!editing && folderOpen() && saved()[1].name==L"Games" && folderView->grid.groups[1].name==L"Games");
+    spot=folderView->grid.heading(0).X>0?PointF{folderView->grid.heading(0).X+20,cell(0).Y+folderView->grid.board.step+30}:PointF{};
+    drag(heading(),spot);
+    assert(folderView->lifted && folderView->sourceIndex<0);
+    send(WM_LBUTTONUP,spot);
+    settle();
+    assert(saved()[1].name==L"Games" && folderView->grid.heading(1).Y>folderView->grid.heading(0).Y+100);
+    // Joining the other row makes a single group again.
+    spot=cell(1);
+    spot.X+=folderView->grid.board.step;
+    drag(cell(2),spot);
+    send(WM_LBUTTONUP,spot);
+    settle();
+    assert(saved().empty() && ids()==L"a0b0a2" && folderView->grid.groups.size()==1);
+    // Drag outside and cancel, then drop beside the grid tiles.
+    const PointF first=cell(0);
+    drag(first,{folderView->grid.card.X-40,900});
+    assert(dragging && beforeTaking && !folderOpen());
+    SendMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
+    settle();
+    assert(!dragging && !beforeTaking && ids()==L"a0b0a2");
+    dropFolder();
+    click(center(0,1));
+    settle();
+    drag(cell(0),{folderView->grid.card.X-40,900});
+    to=center(0,0);
+    send(WM_MOUSEMOVE,{to.X-50,to.Y});
+    send(WM_LBUTTONUP,{to.X-50,to.Y});
+    settle();
+    assert(layout.groups.size()==1 && layout.groups[0].tiles.size()==4);
+    assert(layout.groups[0].tiles[0].app.id==L"a0" && layout.groups[0].tiles[2].children.size()==2);
+    // Escape closes the folder, then keyboard focus walks inside it.
+    dropFolder();
+    openFolder(layout.groups[0].tiles[2].app.id);
+    settle();
+    SendMessageW(hwnd,WM_KEYDOWN,VK_RIGHT,0);
+    SendMessageW(hwnd,WM_KEYDOWN,VK_RIGHT,0);
+    assert(focus.child==1 && tileOf(focus).app.id==L"a2");
+    SendMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
+    settle();
+    assert(!folderView && fade.open && focus.kind==Nothing);
+    // Deleting inside leaves one tile, so the folder closes and collapses.
+    openFolder(layout.groups[0].tiles[2].app.id);
+    settle();
+    focusChild(0);
+    SendMessageW(hwnd,WM_KEYDOWN,VK_DELETE,0);
+    assert(!folderView && !layout.groups[0].tiles[2].folder() && layout.groups[0].tiles[2].app.id==L"a2");
+    // Dropped one place after itself, the last tile stays there and the file keeps the empty place.
+    layout.groups={{L"A",{}}};
+    for (const auto name:{L"a0",L"a1"}) layout.add(0,{name,name,{}});
+    {
+        const auto from=center(0,1);
+        const PointF free{from.X+boardOf(layout.groups).step,from.Y};
+        // Held off-centre, the lifted tile leaves a corner of that place in view.
+        const PointF held{free.X+40,free.Y+40};
+        drag(from,held);
+        assert(gesture && gesture->target.vacant && gesture->target.slot==2);
+        // Nothing else moves towards an empty place, so the place itself is marked.
+        const auto corner=[&] {
+            Bitmap frame(static_cast<int>(width),static_cast<int>(height),PixelFormat32bppPARGB);
+            {Graphics g(&frame);draw(g);}
+            Color c;
+            assert(frame.GetPixel(static_cast<int>(free.X-50),static_cast<int>(free.Y-50),&c)==Ok);
+            return c.GetValue();
+        };
+        const auto marked=corner();
+        gesture->target.vacant=false;
+        const auto plain=corner();
+        gesture->target.vacant=true;
+        assert(marked!=plain);
+        send(WM_LBUTTONUP,held);
+        settle();
+        assert(layout.groups[0].tiles[1].app.id==L"a1" && layout.groups[0].tiles[1].skip==1);
+        assert(Layout::load(storeFile).groups[0].tiles[1].skip==1);
+    }
+    // A mouse move can come between the removal of a tile and the next paint. The hit list
+    // must already follow the layout: it used to name the removed tile, which stopped the program.
+    layout.groups={{L"A",{}}};
+    for (const auto name:{L"a0",L"a1"}) layout.add(0,{name,name,{}});
+    const auto removed=center(0,1);
+    focus=*std::find(hits.begin(),hits.end(),Hit{TileHit,0,1});
+    SendMessageW(hwnd,WM_KEYDOWN,VK_DELETE,0);
+    assert(layout.groups[0].tiles.size()==1);
+    send(WM_MOUSEMOVE,removed);
+    assert(hover.kind!=TileHit);
+    if (iconThread.joinable()) iconThread.join();
+    decoded.clear();
+    fs::remove(storeFile);
+    storeFile=oldStore;
+    fade=MenuFade{};
+    hover=focus=pressed={};
+    layout=oldLayout;
+    SetWindowLongPtrW(hwnd,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(DefWindowProcW));
+    DestroyWindow(hwnd);
+    hwnd=nullptr;
+    images.clear();
+    std::cout << "PASS folder drop, open, close, inner reorder, rows, groups, renaming, extraction, cancellation, keyboard, a drop on an empty place and a move after a removal\n";
+}
+
+static void checkMenuFade() {
+    using tis::MenuFade;
+    MenuFade transition;
+    assert(transition.complete() && transition.alpha()==0);
+    transition.open=true;
+    transition.advance(MenuFade::inMs/2);
+    const auto mid=transition.alpha();
+    assert(mid==128 && !transition.complete());
+    transition.open=false;
+    assert(transition.alpha()==mid);
+    transition.advance(MenuFade::outMs/4);
+    assert(transition.alpha()>0 && transition.alpha()<mid);
+    transition.open=true;
+    transition.advance(MenuFade::inMs);
+    assert(transition.complete() && transition.alpha()==255);
+    transition.open=false;
+    transition.advance(MenuFade::outMs);
+    assert(transition.complete() && transition.alpha()==0);
+    // What each animation makes of the same instant: a fade never moves the menu, a slide never
+    // makes it translucent, and the way to go shrinks at each step until the menu is in place.
+    using tis::Animation;
+    MenuFade coming;
+    coming.open=true;
+    assert(coming.alpha(Animation::Slide)==0 && coming.alpha(Animation::FadeAndSlide)==0);
+    int left=41;
+    for (int step=0;step<10;++step) {
+        coming.advance(MenuFade::inMs/10);
+        const int way=coming.offset(Animation::Slide,40);
+        assert(coming.offset(Animation::Fade,40)==0 && way==coming.offset(Animation::FadeAndSlide,40) && way>=0 && way<left);
+        assert(coming.alpha(Animation::Slide)==255 && coming.alpha(Animation::Fade)==coming.alpha() &&
+               coming.alpha(Animation::FadeAndSlide)==coming.alpha());
+        left=way;
+    }
+    coming.advance(1); // Ten tenths of the time may fall a hair short of the whole.
+    assert(coming.complete() && left==0 && coming.offset(Animation::Slide,40)==0);
+    coming.open=false;
+    coming.advance(MenuFade::outMs);
+    assert(coming.complete() && coming.alpha(Animation::Slide)==0 && coming.offset(Animation::Slide,40)==40);
+    // The menu comes from the side of the taskbar: where the work area is short of the screen.
+    const auto side=[](LONG left,LONG top,LONG right,LONG bottom) {
+        const auto step=tis::taskbarSide({0,0,1920,1080},{left,top,right,bottom});
+        return std::pair(step.x,step.y);
+    };
+    assert(side(0,0,1920,1040)==std::pair(0L,1L) && side(0,40,1920,1080)==std::pair(0L,-1L));
+    assert(side(60,0,1920,1080)==std::pair(-1L,0L) && side(0,0,1860,1080)==std::pair(1L,0L) && side(0,0,1920,1080)==std::pair(0L,1L));
+    std::cout << "PASS menu animation: fade endpoints, mid-animation reversal, slide, side of the taskbar\n";
+}
+
+static void checkTileLabels() {
+    using namespace tis;
+    Appearance style;
+    Tile tile;
+    tile.app.name=L"Application & tools";
+    tile.title=L"Label";
+    tile.color=0;
+    tile.opacity=100;
+    for (auto global:{Always,Never}) for (auto local:{UseGlobal,Always,Never}) {
+        style.labels=global;
+        tile.labels=local;
+        const bool expected=local==Always || (local==UseGlobal && global==Always);
+        const auto tip=TileTip::text(style,tile);
+        assert(expected?tip.empty():tip==tile.app.name);
+        for (bool hot:{false,true}) {
+            Bitmap bitmap(124,124,PixelFormat32bppPARGB);
+            {
+                Graphics g(&bitmap);
+                drawTile(g,style,tile,{},RectF(0,0,124,124),hot);
+            }
+            // Sample only the caption area, excluding the hover border.
+            int bright=0;
+            for (int y=102;y<121;++y) for (int x=6;x<115;++x) {
+                Color pixel;
+                assert(bitmap.GetPixel(x,y,&pixel)==Ok);
+                if (pixel.GetRed()>160) ++bright;
+            }
+            assert(expected?bright>10:bright==0);
+        }
+    }
+    tile.title.clear();
+    tile.labels=Always;
+    assert(TileTip::text(style,tile)==tile.app.name);
+    // Keep the caption's bottom line fixed and wrap upward, including a
+    // single word wider than the tile. No icon pixels in this fixture.
+    tile.app.name.clear();
+    for (const auto* caption:{L"Short",L"Table of the characters",L"OneVeryLongApplicationWithNoSpaces"}) {
+        tile.title=caption;
+        Bitmap bitmap(124,124,PixelFormat32bppPARGB);
+        {
+            Graphics g(&bitmap);
+            drawTile(g,style,tile,{},RectF(0,0,124,124));
+        }
+        int upper=0,lower=0;
+        for (int y=66;y<124;++y) for (int x=4;x<120;++x) {
+            Color pixel;
+            assert(bitmap.GetPixel(x,y,&pixel)==Ok);
+            if (pixel.GetRed()>160) {
+                if (y<103) ++upper;
+                else ++lower;
+            }
+        }
+        assert(lower>10 && (tile.title==L"Short"?upper==0:upper>10));
+    }
+    std::cout << "PASS short and wrapped tile captions, including long words\n";
+    std::cout << "PASS label visibility and application name tooltip for hidden and empty captions\n";
+}
+
+// A partial repaint has to erase the old floating tile and draw its new
+// position exactly as in a full frame, including at a fractional DPI scale.
+static void checkMotionPatch(float scale,bool group) {
+    using namespace tis;
+    dpi=scale;
+    const auto w=static_cast<int>(width*dpi),h=static_cast<int>(height*dpi);
+    arrangeHits();
+    const int pitch=width==1600?112:128;
+    const auto kind=group?Heading:TileHit;
+    pressed=*std::find_if(hits.begin(),hits.end(),[kind](const Hit& hit){return hit.kind==kind;});
+    down={pressed.rect.X+62,pressed.rect.Y+24};
+    auto& first=layout.groups[pressed.group];
+    const auto original=first.tiles;
+    for (size_t i=0;i<first.tiles.size();++i) {
+        auto& t=first.tiles[i];
+        t.labels=i==0?Always:Never;
+        t.opacity=100;
+        t.color=0x215276+static_cast<unsigned>(i)*0x100000;
+    }
+    Bitmap before(w,h,PixelFormat32bppPARGB),after(w,h,PixelFormat32bppPARGB);
+    Color hoverFill;
+    if (!group) {
+        hover=pressed;
+        {Graphics g(&before);draw(g);}
+        assert(before.GetPixel(static_cast<int>(96*scale),static_cast<int>(122*scale),&hoverFill)==Ok);
+        hover={};
+    }
+    dragging=true;
+    gesture=std::make_unique<Gesture>();
+    gesture->pointer={down.X+24,down.Y};
+    {Graphics g(&before);draw(g);}
+    auto a=pixelBounds(motionBounds());
+    gesture->pointer={down.X+254,down.Y+12};
+    if (!group) {
+        auto groups=layout.groups;
+        std::swap(groups[0].tiles[0],groups[0].tiles[2]);
+        gesture->to=reorder::Positions(groups,gesture->original);
+    }
+    gesture->valid=true;
+    auto b=pixelBounds(motionBounds());
+    RECT area{};
+    UnionRect(&area,&a,&b);
+    assert(area.left>0 && area.top>0 && area.right<w/2 && area.bottom<h/2);
+    {Graphics g(&after);draw(g);}
+    const auto pixel=[&](int x,int y) {
+        Color c;
+        assert(after.GetPixel(static_cast<int>(static_cast<float>(x)*scale),
+                              static_cast<int>(static_cast<float>(y)*scale),&c)==Ok);
+        return c.GetValue()&0xffffffu;
+    };
+    const auto hasText=[&](const Rect& rect) {
+        for (int y=rect.Y;y<rect.GetBottom();++y) for (int x=rect.X;x<rect.GetRight();++x)
+            if ((pixel(x,y)&0xf0f0f0u)==0xf0f0f0u) return true;
+        return false;
+    };
+    gesture->startDrop(first);
+    // There is no coloured slot in the space left by the lifted item.
+    if (group) {
+        assert(pixel(88,80)==layout.style.tint);
+        assert(hasText({340,68,150,50}));
+        for (int i=0;i<6;++i) {
+            const int x=340+pitch*(i%3),y=124+pitch*(i/3);
+            assert(pixel(x+10,y+10)==first.tiles[i].color);
+            const auto& start=gesture->from.lookup(first,i);
+            assert(start.X==static_cast<float>(x) && start.Y==static_cast<float>(y));
+        }
+    } else {
+        assert(pixel(344,115)==layout.style.tint);
+        // Dragging keeps the hover highlight and the configured caption.
+        const auto light=pixel(350,134);
+        assert(light==(hoverFill.GetValue()&0xffffffu) && light!=first.tiles[0].color);
+        assert((pixel(340,140)&0xc0c0c0u)==0xc0c0c0u);
+        assert(hasText({346,124+pitch-27,pitch-12,20}));
+    }
+    Bitmap patch(area.right-area.left,area.bottom-area.top,PixelFormat32bppPARGB);
+    {
+        Graphics g(&patch);
+        g.TranslateTransform(-static_cast<float>(area.left),-static_cast<float>(area.top));
+        draw(g);
+    }
+    int changed=0;
+    for (int y=0;y<h;y+=5) for (int x=0;x<w;x+=5) {
+        Color oldPixel,full,result;
+        assert(before.GetPixel(x,y,&oldPixel)==Ok && after.GetPixel(x,y,&full)==Ok);
+        result=oldPixel;
+        if (PtInRect(&area,{x,y}))
+            assert(patch.GetPixel(x-area.left,y-area.top,&result)==Ok);
+        assert(full.GetValue()==result.GetValue());
+        if (oldPixel.GetValue()!=full.GetValue()) ++changed;
+    }
+    assert(changed>100);
+    gesture.reset();
+    first.tiles=original;
+    pressed={};
+    dragging=false;
+    dpi=1;
+}
+
+int main(int argc,char**) {
+    checkPowerOptions();
+    checkSearch();
+    checkProgramTree();
+    checkSearchMenu();
+    checkSettingsSearch();
+    checkStartLayout();
+    checkCommands();
+    checkPersonalization();
+    checkSearchPin();
+    checkFourColumns();
+    checkGroupSlots();
+    checkReorder();
+    checkNewGroup();
+    checkLastTile();
+    checkFlexibleLayout();
+    checkScrolling();
+    checkRowAlignment();
+    checkEmptyPlaces();
+    using namespace tis;
+    checkMenuFade();
+    if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return 1;
+    ULONG_PTR token{};
+    GdiplusStartupInput input;
+    if (GdiplusStartup(&token,&input,nullptr)!=Ok) return 2;
+    checkBlur();
+    checkTileLabels();
+    checkFolderGrid();
+    checkFolderGroups();
+    checkFolderRows();
+    checkFolderIcon();
+    checkFolderFill();
+    checkFolderGestures();
+    width=1600; height=1000;
+    buttonOK=true;
+    vector<App> sample;
+    if (argc>1) {
+        HANDLE stop=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+        catalog=refresh(stop).catalog;
+        CloseHandle(stop);
+    }
+    for (auto s : {L"Table of the characters",L"Settings",L"Calculator",L"Paint",L"Git Bash",L"Outlook",L"File Explorer",L"Notepad",L"Snipping Tool",L"Windows Security"}) {
+        App app{s,s,L""};
+        for (auto& a : catalog) if (a.name==s) app={a.id,a.name,L""};
+        sample.push_back(app);
+    }
+    layout.sync(sample);
+    layout.groups[0].name=L"Everyday"; layout.groups[0].tiles[0].labels=Always;
+    layout.groups.push_back({L"Work",{},true});
+    for (int i=0;i<4;i++) layout.move(0,6,1,i);
+    layout.sync({{L"New",L"Windows Backup",L""}});
+    for (int screen:{2880,1920,1600}) for (int n : {5,4,3}) {
+        width=static_cast<float>(screen);
+        const int expected=screen==1600?(n==3?108:n==4?80:124):
+                           screen==1920?(n==3?124:n==4?100:79):124;
+        layout.style.columns=n;
+        arrangeHits();
+        assert(at({25,height-24}).kind==Power);
+        assert(at({25,height-72}).kind==Account);
+        assert(at({25,height-120}).kind==WindowsSettings);
+        assert(at({25,height-168}).kind==Style);
+        assert(at({25,height-216}).kind==Photos);
+        assert(at({25,height-264}).kind==Docs);
+        assert(at({25,28}).kind==Applications && at({25,76}).kind==Refresh);
+        assert(at({25,124}).kind==Nothing && at({25,172}).kind==Nothing);
+        vector<RectF> first;
+        for (auto& h : hits) {
+            if (h.kind!=TileHit) continue;
+            assert(h.rect.Width==static_cast<float>(expected) && h.rect.Height==h.rect.Width);
+            assert(h.rect.GetRight()<=width);
+            if (h.group==0) first.push_back(h.rect);
+        }
+        assert(first.size()==6 && first[n].Y>first[0].Y && first[n-1].Y==first[0].Y);
+        assert(first[0].X==first[n].X);
+    }
+    if (argc>1) {
+        for (auto& group : layout.groups) for (auto& t : group.tiles) {
+            for (auto& a : catalog) if (a.name==t.app.name) t.app.id=a.id;
+            images[key(t)]=picture(t);
+        }
+        layout.save(L"fixture.json");
+    }
+    {
+        Bitmap canvas((int)width,(int)height,PixelFormat32bppARGB);
+        Graphics g(&canvas);
+        auto before=Clock::now();
+        arrangeHits();
+        draw(g);
+        std::cout << "Offscreen first paint (ms) " << millis(before) << '\n';
+        CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
+        if (canvas.Save(L"render.png",&png)!=Ok) return 3;
+        before=Clock::now();
+        for (int i=0;i<20;i++) {g.ResetTransform();arrangeHits();draw(g);}
+        std::cout << "Offscreen mean repaint (ms) " << millis(before)/20 << '\n';
+        for (bool open : {false,true,false}) {
+            if (open) drawer=std::make_unique<Tree>(SizeF(width,height));
+            else drawer.reset();
+            g.ResetTransform();
+            draw(g);
+            for (int y : {28,76,124}) {
+                Color pixel;
+                assert(canvas.GetPixel(2,y,&pixel)==Ok);
+                assert((pixel.GetValue()==0xff1895db)==(open && y==28));
+            }
+        }
+        std::cout << "PASS sidebar selection only while all applications are open\n";
+    }
+    for (float screen:{1600.f,1920.f}) for (float scale:{1.f,1.5f}) {
+        width=screen;
+        checkMotionPatch(scale,false);
+        checkMotionPatch(scale,true);
+    }
+    std::cout << "PASS hover, full group, landing, clear slot and clipped repaint at 100% and 150%\n";
+    images.clear();
+    GdiplusShutdown(token);
+    RoUninitialize();
+}
