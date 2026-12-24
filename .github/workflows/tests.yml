@@ -1,0 +1,76 @@
+name: Test Tile in Start
+run-name: Tests - ${{ inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit SHA to build and test'
+        required: true
+        default: main
+        type: string
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+    outputs:
+      tested_sha:
+        description: 'Commit that was built and tested'
+        value: ${{ jobs.tests.outputs.sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+    steps:
+      - name: Check out the revision to test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Record the tested commit
+        id: revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # The tests check the animations of the menu and of its folders, which the application
+      # skips when Windows has its own animations off, as Windows Server does.
+      - name: Turn the animations of Windows on for this session
+        shell: pwsh
+        run: |
+          $user32 = Add-Type -Namespace TileinStart -Name Desktop -PassThru -MemberDefinition '[DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)] public static extern bool Set(uint action, uint parameter, System.IntPtr value, uint update); [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)] public static extern bool Get(uint action, uint parameter, ref int value, uint update);'
+          # SPI_SETCLIENTAREAANIMATION, then SPI_GETCLIENTAREAANIMATION.
+          if (!$user32::Set(0x1043, 0, [IntPtr]1, 0)) {
+            throw "Windows refused to turn its animations on (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."
+          }
+          $animated = 0
+          if (!$user32::Get(0x1042, 0, [ref]$animated, 0) -or !$animated) {
+            throw 'The animations of Windows are still off.'
+          }
+
+      # build.cmd test builds out\TileinStart.exe, then builds and runs the tests that need no
+      # desktop. The interface tests take the mouse and the keyboard of a test machine: they are
+      # run from a workstation, by tests\ui\Run-UiTests.ps1.
+      - name: Build Release and run the off-screen tests
+        shell: cmd
+        run: |
+          if not exist build\ci mkdir build\ci
+          call build.cmd test > build\ci\build.log 2>&1
+          set "RESULT=%ERRORLEVEL%"
+          type build\ci\build.log
+          exit /b %RESULT%
+
+      - name: Keep the tested application
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application
+          path: out/TileinStart.exe
+          if-no-files-found: error
+          retention-days: 14

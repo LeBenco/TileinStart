@@ -1,0 +1,219 @@
+name: Publish Tile in Start
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag to publish (for example v1.1.0)'
+        required: true
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  application-tests:
+    # Reuse within this run: the application that is published is the one these tests built.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
+
+  release:
+    needs: application-tests
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Check out the version to publish
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.application-tests.outputs.tested_sha }}
+          persist-credentials: false
+
+      - name: Read release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'CHANGELOG.md' -PathType Leaf)) {
+            throw 'CHANGELOG.md was not found.'
+          }
+
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          $lines = [System.IO.File]::ReadAllLines(
+            (Join-Path $env:GITHUB_WORKSPACE 'CHANGELOG.md')
+          )
+
+          $headingPattern = '^##\s+' + [regex]::Escape($version) + '(?:\s+—|\s*$)'
+          $start = -1
+
+          for ($i = 0; $i -lt $lines.Length; $i++) {
+            if ($lines[$i] -match $headingPattern) {
+              $start = $i + 1
+              break
+            }
+          }
+
+          if ($start -lt 0) {
+            throw "CHANGELOG.md has no section for version $version."
+          }
+
+          $end = $lines.Length
+          for ($i = $start; $i -lt $lines.Length; $i++) {
+            if ($lines[$i] -match '^##\s+') {
+              $end = $i
+              break
+            }
+          }
+
+          $section = @($lines[$start..($end - 1)])
+
+          while ($section.Count -gt 0 -and [string]::IsNullOrWhiteSpace($section[0])) {
+            $section = @($section[1..($section.Count - 1)])
+          }
+
+          while ($section.Count -gt 0 -and [string]::IsNullOrWhiteSpace($section[-1])) {
+            $section = @($section[0..($section.Count - 2)])
+          }
+
+          $notes = $section -join "`n"
+
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            throw "The CHANGELOG.md section for version $version is empty."
+          }
+
+          if ($notes -notmatch '(?m)^\s*[-*]\s+') {
+            throw "The CHANGELOG.md section for version $version contains no release entry."
+          }
+
+          Write-Host "Release notes for ${version}:"
+          Write-Host '----------------------------------------'
+          Write-Host $notes
+          Write-Host '----------------------------------------'
+
+          $delimiter = "TILEINSTART_NOTES_$([guid]::NewGuid().ToString('N'))"
+          $envBlock = "RELEASE_NOTES<<$delimiter`n$notes`n$delimiter`n"
+
+          [System.IO.File]::AppendAllText(
+            $env:GITHUB_ENV,
+            $envBlock,
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+      - name: Retrieve the tested application
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: application
+          path: out
+
+      - name: Check the release version
+        shell: pwsh
+        run: |
+          $info = (Get-Item 'out/TileinStart.exe').VersionInfo
+          $version = "$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart)"
+          $identity = ([xml](Get-Content -LiteralPath 'packaging/AppxManifest.xml' -Raw -Encoding UTF8)).Package.Identity
+
+          if ($info.ProductPrivatePart -ne 0 -or $env:RELEASE_TAG -cne "v$version" -or $info.ProductVersion -ne $version -or $identity.Version -ne "$version.0") {
+            throw "Tag $env:RELEASE_TAG does not match the executable version ($($info.ProductVersion)) and the package version ($($identity.Version)). Update src/version.rc and packaging/AppxManifest.xml."
+          }
+
+          "PACKAGE_PATH=out/TileinStart_$($identity.Version)_$($identity.ProcessorArchitecture).msix" >> $env:GITHUB_ENV
+          "PACKAGE_PUBLISHER=$($identity.Publisher)" >> $env:GITHUB_ENV
+
+      # packaging\pack.cmd signs with the certificate of the publisher found in the store of the
+      # user, and creates one when there is none. A certificate created here would be unknown to
+      # everybody: the publisher's own certificate is required.
+      - name: Import the signing certificate
+        shell: pwsh
+        env:
+          MSIX_CERTIFICATE_PFX: ${{ secrets.MSIX_CERTIFICATE_PFX }}
+          MSIX_CERTIFICATE_PASSWORD: ${{ secrets.MSIX_CERTIFICATE_PASSWORD }}
+        run: |
+          if (!$env:MSIX_CERTIFICATE_PFX -or !$env:MSIX_CERTIFICATE_PASSWORD) {
+            throw 'Configure the MSIX_CERTIFICATE_PFX (Base64 of the PFX file) and MSIX_CERTIFICATE_PASSWORD Actions secrets, then rerun this workflow.'
+          }
+
+          $file = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          try {
+            [System.IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:MSIX_CERTIFICATE_PFX))
+            $password = ConvertTo-SecureString -String $env:MSIX_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $certificate = Import-PfxCertificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          } finally {
+            Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+          }
+
+          if ($certificate.Subject -ne $env:PACKAGE_PUBLISHER) {
+            throw "The certificate subject '$($certificate.Subject)' is not the package publisher '$env:PACKAGE_PUBLISHER'."
+          }
+
+          "SIGNING_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+
+      - name: Build and sign the MSIX package
+        shell: cmd
+        run: call packaging\pack.cmd
+
+      - name: Check the package and its signature
+        shell: pwsh
+        run: |
+          if (!(Test-Path -LiteralPath $env:PACKAGE_PATH -PathType Leaf)) {
+            throw "The package $env:PACKAGE_PATH was not produced."
+          }
+
+          # The certificate is trusted by nobody on this machine: the signer is checked, not the trust.
+          $signature = Get-AuthenticodeSignature -LiteralPath $env:PACKAGE_PATH
+          if (!$signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $env:SIGNING_THUMBPRINT -or $signature.Status -in 'NotSigned', 'HashMismatch') {
+            throw "The package is not signed by the configured certificate (status $($signature.Status))."
+          }
+
+          $hash = (Get-FileHash -LiteralPath $env:PACKAGE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          "PACKAGE_SHA256=$hash" >> $env:GITHUB_ENV
+          "Package: $env:PACKAGE_PATH`nSHA-256: $hash" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Publish the release, the package and its certificate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $actualHash = (Get-FileHash -LiteralPath $env:PACKAGE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -cne $env:PACKAGE_SHA256) {
+            throw 'The package changed after validation; publication is blocked.'
+          }
+
+          gh release view "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" *> $null
+
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit "$env:RELEASE_TAG" `
+              --repo "$env:GITHUB_REPOSITORY" `
+              --notes "$env:RELEASE_NOTES"
+
+            if ($LASTEXITCODE -ne 0) {
+              throw 'Release notes update failed.'
+            }
+
+            gh release upload "$env:RELEASE_TAG" `
+              "$env:PACKAGE_PATH" `
+              'out/TileinStart-devcert.cer' `
+              --repo "$env:GITHUB_REPOSITORY" `
+              --clobber
+          } else {
+            gh release create "$env:RELEASE_TAG" `
+              "$env:PACKAGE_PATH" `
+              'out/TileinStart-devcert.cer' `
+              --repo "$env:GITHUB_REPOSITORY" `
+              --verify-tag `
+              --title "Tile in Start $($env:RELEASE_TAG -replace '^v', '')" `
+              --notes "$env:RELEASE_NOTES"
+          }
+
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Release publication failed.'
+          }
