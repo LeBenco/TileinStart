@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- The package installs from Windows 10 version 1809, Windows Server 2019 included. Before version 2004, Windows needs its **Sideload apps** setting turned on.
+
 ## 1.1.0
 
 - First public version of Tile in Start, a Start menu in tiles for Windows 10 and Windows 11 (x64).

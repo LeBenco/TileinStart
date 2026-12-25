@@ -36,6 +36,8 @@ Then, in an ordinary PowerShell, with Tile in Start closed:
 Add-AppxPackage -Path .\TileinStart_<version>_x64.msix
 ```
 
+**Before Windows 10 version 2004.** Tile in Start needs Windows 10 version 1809 or later. Before version 2004, Windows installs a package that does not come from the Store only when **Sideload apps** is on: turn it on first, in Settings > Update & Security > For developers.
+
 **Warnings from antivirus software.** These files are not signed by a recognized authority and few computers have seen them. Protections that judge a file by its reputation, such as SmartScreen or the "rare application" rules of some antivirus programs, may warn about them or block them. The setup program is the most exposed: it is an unknown program that asks for administrator rights. Tile in Start itself listens to the Windows key and to the click on the Start button ([how](#start-button)), which resembles what some unwanted programs do. Tile in Start does not use the network: it sends nothing and downloads nothing. If the setup program is blocked, install by hand: nothing is run but Windows itself.
 
 **Remove.** Uninstall Tile in Start from the installed apps of Windows settings, or with `Get-AppxPackage Benco.TileinStart | Remove-AppxPackage`. To stop trusting the certificate, in an administrator PowerShell: `Remove-Item Cert:\LocalMachine\TrustedPeople\8506E69A9C96FD3C2FC9E99FDA620B98D0884E4A`. The layout stays in `%LOCALAPPDATA%\TileinStart`; delete that folder to remove it too.
