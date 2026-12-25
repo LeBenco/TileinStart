@@ -78,6 +78,16 @@ jobs:
           type build\ci\pack.log
           exit /b %RESULT%
 
+      # The Chocolatey package installs the MSIX package and its certificate from a release. Here
+      # it is built against the two files that the step above produced, then installed and
+      # removed on this runner.
+      - name: Check that the Chocolatey package installs and uninstalls
+        shell: powershell
+        run: |
+          $identity = ([xml](Get-Content -LiteralPath 'packaging/AppxManifest.xml' -Raw -Encoding UTF8)).Package.Identity
+          $built = ./packaging/chocolatey/pack.ps1 -Package "out/TileinStart_$($identity.Version)_$($identity.ProcessorArchitecture).msix" -Certificate out/TileinStart-devcert.cer
+          ./packaging/chocolatey/check.ps1 -Version $built.Version -Certificate out/TileinStart-devcert.cer
+
       - name: Keep the tested application
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
