@@ -16,6 +16,9 @@ $thumbprint = [System.Security.Cryptography.X509Certificates.X509Certificate2]::
 $trusted = "Cert:\LocalMachine\TrustedPeople\$thumbprint"
 
 function Get-Installed { Get-AppxPackage -Name 'Benco.TileinStart' }
+# The "Sideload apps" setting of Windows, which the package turns on before Windows 10 version 2004.
+function Get-Sideloading { (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -ErrorAction SilentlyContinue).AllowAllTrustedApps }
+$sideloading = Get-Sideloading
 
 if ((Get-Installed) -or (Test-Path -LiteralPath $trusted)) {
     throw 'This machine already has Tile in Start or trusts its certificate: the check would remove them.'
@@ -47,5 +50,8 @@ try {
 if ($removed -ne 0) { throw "choco uninstall failed (exit code $removed)." }
 if (Get-Installed) { throw 'Tile in Start is still installed after the uninstallation.' }
 if (Test-Path -LiteralPath $trusted) { throw 'The certificate is still trusted after the uninstallation.' }
+if ((Get-Sideloading) -ne $sideloading -or (Test-Path -LiteralPath 'HKLM:\SOFTWARE\TileinStart')) {
+    throw 'The "Sideload apps" setting of Windows is not back to what it was before the installation.'
+}
 
-"PASS Chocolatey package $Version`: installation, certificate, uninstallation"
+"PASS Chocolatey package $Version`: installation, certificate, uninstallation, settings of Windows put back"

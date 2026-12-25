@@ -59,7 +59,7 @@ if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse 
 New-Item -ItemType Directory -Path (Join-Path $folder 'tools') -Force | Out-Null
 
 $encoding = [System.Text.UTF8Encoding]::new($false)
-foreach ($name in 'tileinstart.nuspec', 'tools\chocolateyinstall.ps1', 'tools\chocolateyuninstall.ps1') {
+foreach ($name in 'tileinstart.nuspec', 'tools\chocolateyinstall.ps1', 'tools\chocolateyuninstall.ps1', 'tools\restore-sideloading.ps1') {
     $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot $name), $encoding)
     foreach ($value in $values.GetEnumerator()) { $text = $text.Replace($value.Key, $value.Value) }
     if ($text -match '@[A-Z0-9_]+@') { throw "$name still holds the placeholder $($Matches[0])." }
