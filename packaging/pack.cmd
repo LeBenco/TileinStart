@@ -1,5 +1,5 @@
 @echo off
-rem Builds and signs the MSIX package from out\TileinStart.exe.
+rem Builds and signs the MSIX package from out\TileinStart.exe, then the setup program that carries it.
 rem The file is named after the version and the architecture of the manifest: out\TileinStart_1.2.3.4_x64.msix.
 rem The certificate is self-signed, CN=Benco, and created in the store of the user when it is missing: a machine installs the package only once it trusts that certificate.
 setlocal
@@ -36,4 +36,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$s='CN=Benco'; $c=Get-Ch
 "%SDK%\signtool.exe" sign /fd SHA256 /n "Benco" "%PACKAGE%" || exit /b 6
 
 echo OK - %PACKAGE%
+
+rem Setup program: it carries the package and its certificate, has the certificate trusted, then installs the package.
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" ( echo Visual Studio not found ^(vswhere^) & exit /b 7 )
+for /f "usebackq tokens=*" %%V in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%V"
+if not defined VSROOT ( echo MSVC x64 not found & exit /b 7 )
+call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 7
+if exist build\setup rmdir /s /q build\setup
+mkdir build\setup
+copy /y "%PACKAGE%" build\setup\package.msix >nul || exit /b 7
+copy /y out\TileinStart-devcert.cer build\setup\certificate.cer >nul || exit /b 7
+set "SETUP=out\TileinStart_%VERSION%_%ARCH%_setup.exe"
+rc /nologo /c65001 /d VERSION_NUMBERS=%VERSION:.=,% /d VERSION_TEXT=%VERSION% /fo build\setup\setup.res packaging\setup.rc || exit /b 8
+cl /nologo /std:c++17 /await /utf-8 /EHsc /W4 /O1 /MT /Gy /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DPACKAGE_VERSION=%VERSION% /Fo:build\setup\ packaging\setup.cpp build\setup\setup.res /Fe:%SETUP% /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED "/MANIFESTUAC:level='asInvoker' uiAccess='false'" windowsapp.lib crypt32.lib user32.lib shell32.lib ole32.lib advapi32.lib || exit /b 9
+echo OK - %SETUP%
 endlocal
