@@ -17,9 +17,17 @@ Get-ChocolateyWebFile -PackageName $env:ChocolateyPackageName -FileFullPath $pac
 
 # The package is signed with its author's own certificate. Windows installs it only on a
 # computer whose Trusted People store holds that certificate.
-Import-Certificate -FilePath $certificate -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+$store = 'Cert:\LocalMachine\TrustedPeople'
+$trusted = Test-Path -LiteralPath "$store\@CERTIFICATE_THUMBPRINT@"
+Import-Certificate -FilePath $certificate -CertStoreLocation $store | Out-Null
 
-# For the user who runs Chocolatey. A running Tile in Start is closed, as its update requires.
-Add-AppxPackage -Path $package -ForceApplicationShutdown
-
-Remove-Item -LiteralPath $package, $certificate -Force
+try {
+    # For the user who runs Chocolatey. A running Tile in Start is closed, as its update requires.
+    Add-AppxPackage -Path $package -ForceApplicationShutdown
+} catch {
+    # Nothing was installed: the certificate that this run added does not stay trusted.
+    if (!$trusted) { Remove-Item -LiteralPath "$store\@CERTIFICATE_THUMBPRINT@" }
+    throw
+} finally {
+    Remove-Item -LiteralPath $package, $certificate -Force
+}
