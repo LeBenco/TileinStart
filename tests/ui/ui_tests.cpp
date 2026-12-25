@@ -1194,8 +1194,11 @@ void tileEditor() {
         until([&] {return SendMessageW(trim,BM_GETCHECK,0,0)!=before;},L"a click changes the box",8000);
     }
     press(editor,IDOK);
-    auto tile=savedTile(menu,A1);
-    expect(tile.title==L"Renamed" && tile.color==0xE01020 && tile.opacity==100 && tile.scale==zoom && tile.trim==1,L"what was chosen was not saved");
+    // The menu saves once the editor has closed: the file is waited for, as after every dialog.
+    until([&] {
+        const auto tile=savedTile(menu,A1);
+        return tile.title==L"Renamed" && tile.color==0xE01020 && tile.opacity==100 && tile.scale==zoom && tile.trim==1;
+    },L"what was chosen is saved",8000);
     menu.show();
     input::glide(menu.rest());
     until([&] {const auto now=menu.settle();return now.need(A1).title==L"Renamed" && plateShows(now.need(A1).r,0xE01020);},
@@ -1210,8 +1213,10 @@ void tileEditor() {
     input::click(middle(GetDlgItem(editor,RESET_TILE)));
     until([&] {return textOf(GetDlgItem(editor,TITLE))==L"A1";},L"the reset shows the name of the application again",8000);
     press(editor,IDOK);
-    tile=savedTile(menu,A1);
-    expect(tile.title==L"A1" && tile.opacity<0 && tile.scale==0 && tile.trim==UseGlobal,L"the tile did not go back to the general settings");
+    until([&] {
+        const auto tile=savedTile(menu,A1);
+        return tile.title==L"A1" && tile.opacity<0 && tile.scale==0 && tile.trim==UseGlobal;
+    },L"the tile goes back to the general settings",8000);
 }
 // A click on the title of a group edits it. Enter keeps the new name, a name already taken is
 // refused, and Escape keeps the old one without closing the menu.
