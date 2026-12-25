@@ -67,6 +67,17 @@ jobs:
           type build\ci\build.log
           exit /b %RESULT%
 
+      # The release workflow signs with the certificate of the publisher. Here packaging\pack.cmd
+      # finds none and creates one of its own: enough to know that the package and the setup
+      # program still build. Neither file is kept.
+      - name: Check that the package and the setup program build
+        shell: cmd
+        run: |
+          call packaging\pack.cmd > build\ci\pack.log 2>&1
+          set "RESULT=%ERRORLEVEL%"
+          type build\ci\pack.log
+          exit /b %RESULT%
+
       - name: Keep the tested application
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

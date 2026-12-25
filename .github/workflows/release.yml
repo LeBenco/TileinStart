@@ -127,6 +127,7 @@ jobs:
           }
 
           "PACKAGE_PATH=out/TileinStart_$($identity.Version)_$($identity.ProcessorArchitecture).msix" >> $env:GITHUB_ENV
+          "SETUP_PATH=out/TileinStart_$($identity.Version)_$($identity.ProcessorArchitecture)_setup.exe" >> $env:GITHUB_ENV
           "PACKAGE_PUBLISHER=$($identity.Publisher)" >> $env:GITHUB_ENV
 
       # packaging\pack.cmd signs with the certificate of the publisher found in the store of the
@@ -157,7 +158,7 @@ jobs:
 
           "SIGNING_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
 
-      - name: Build and sign the MSIX package
+      - name: Build and sign the MSIX package, then build the setup program that carries it
         shell: cmd
         run: call packaging\pack.cmd
 
@@ -174,18 +175,25 @@ jobs:
             throw "The package is not signed by the configured certificate (status $($signature.Status))."
           }
 
-          $hash = (Get-FileHash -LiteralPath $env:PACKAGE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
-          "PACKAGE_SHA256=$hash" >> $env:GITHUB_ENV
-          "Package: $env:PACKAGE_PATH`nSHA-256: $hash" >> $env:GITHUB_STEP_SUMMARY
+          if (!(Test-Path -LiteralPath $env:SETUP_PATH -PathType Leaf)) {
+            throw "The setup program $env:SETUP_PATH was not produced."
+          }
 
-      - name: Publish the release, the package and its certificate
+          $hash = (Get-FileHash -LiteralPath $env:PACKAGE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          $setupHash = (Get-FileHash -LiteralPath $env:SETUP_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          "PACKAGE_SHA256=$hash" >> $env:GITHUB_ENV
+          "SETUP_SHA256=$setupHash" >> $env:GITHUB_ENV
+          "Package: $env:PACKAGE_PATH`nSHA-256: $hash`n`nSetup program: $env:SETUP_PATH`nSHA-256: $setupHash" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Publish the release, the setup program, the package and its certificate
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $actualHash = (Get-FileHash -LiteralPath $env:PACKAGE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualHash -cne $env:PACKAGE_SHA256) {
-            throw 'The package changed after validation; publication is blocked.'
+          $actualSetupHash = (Get-FileHash -LiteralPath $env:SETUP_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -cne $env:PACKAGE_SHA256 -or $actualSetupHash -cne $env:SETUP_SHA256) {
+            throw 'The package or the setup program changed after validation; publication is blocked.'
           }
 
           gh release view "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" *> $null
@@ -200,12 +208,14 @@ jobs:
             }
 
             gh release upload "$env:RELEASE_TAG" `
+              "$env:SETUP_PATH" `
               "$env:PACKAGE_PATH" `
               'out/TileinStart-devcert.cer' `
               --repo "$env:GITHUB_REPOSITORY" `
               --clobber
           } else {
             gh release create "$env:RELEASE_TAG" `
+              "$env:SETUP_PATH" `
               "$env:PACKAGE_PATH" `
               'out/TileinStart-devcert.cer' `
               --repo "$env:GITHUB_REPOSITORY" `
