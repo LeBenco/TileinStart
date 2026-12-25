@@ -10,3 +10,4 @@
 - The menu appears and disappears with a fade, a short slide from the taskbar, or both.
 - Pinned applications are imported at the first launch, with the tiles and groups of the Windows 10 Start menu.
 - The interface is in French and in English; a language is added with a `.po` file.
+- A setup program carries the package: it has the certificate of the package trusted, with your agreement and administrator rights for that step only, then installs the package.
