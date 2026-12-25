@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>tileinstart</id>
+    <version>@VERSION@</version>
+    <title>Tile in Start</title>
+    <authors>Benco</authors>
+    <copyright>Copyright (c) 2026 Benco</copyright>
+    <iconUrl>https://cdn.jsdelivr.net/gh/LeBenco/TileinStart@v@VERSION@/assets/TileinStart.png</iconUrl>
+    <projectUrl>https://github.com/LeBenco/TileinStart</projectUrl>
+    <packageSourceUrl>https://github.com/LeBenco/TileinStart/tree/main/packaging/chocolatey</packageSourceUrl>
+    <projectSourceUrl>https://github.com/LeBenco/TileinStart</projectSourceUrl>
+    <docsUrl>https://github.com/LeBenco/TileinStart#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/LeBenco/TileinStart/issues</bugTrackerUrl>
+    <licenseUrl>https://github.com/LeBenco/TileinStart/blob/v@VERSION@/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <summary>A tile Start menu for Windows 10 and 11, with tiles you can customize.</summary>
+    <description><![CDATA[Tile in Start brings back to Windows 11 a supercharged version of the tile Start menu of Windows 10. It also runs on Windows 10, where it takes over the tiles and groups of the Start menu. It is distributed under the GPL v3 license.
+
+### Features
+
+- **Tiles you can customize.** Picture, zoom and position, background color and transparency, label.
+- **Groups.** Gather tiles into groups, name the groups, and place groups and tiles wherever you like, folders included.
+- **Search.** Type a few letters to find an app or a Windows setting.
+- **Background of the menu.** Wallpaper, picture or solid color, sharp or blurred.
+
+Tile in Start finds your pinned apps at its first launch. It requires Windows 10 version 2004 or later, x64, and has no telemetry, usage tracking or advertising.
+
+### Read this before installing
+
+Tile in Start is distributed as an MSIX package signed with its author's own certificate, not with one issued by a recognized authority. Windows installs such a package only on a computer that trusts that certificate, and a computer that trusts it accepts any package signed with it. Install Tile in Start only if you trust its [repository](https://github.com/LeBenco/TileinStart): all the sources are there and can be audited, and the published files are built from them by its release workflow.
+
+### Package information
+
+This package downloads the MSIX package and its certificate from the official GitHub release and verifies their SHA-256. It adds the certificate to the Trusted People store of the computer, then installs Tile in Start for the user who runs Chocolatey. Open Tile in Start from the Start menu afterwards: its settings let you turn it on.
+
+Uninstalling removes Tile in Start for that user and the certificate from the store. The layout of the menu stays in `%LOCALAPPDATA%\TileinStart`.]]></description>
+    <releaseNotes>https://github.com/LeBenco/TileinStart/releases/tag/v@VERSION@</releaseNotes>
+    <tags>tileinstart start-menu tiles launcher customization windows</tags>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
