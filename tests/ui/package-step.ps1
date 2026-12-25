@@ -1,6 +1,8 @@
 # The package test, as it runs on the desktop of the test machine (see Run-PackageTest.ps1).
 # Installs the previous package when one is given, updates it to the new one, starts the
-# application from its Start entry, closes it, removes the package. Everything it adds to the
+# application from its Start entry, closes it, removes the package. When the setup program is
+# given, the new package is installed by it, and over a running application when there is a
+# previous package: the setup program closes it. Everything it adds to the
 # machine is removed at the end. Writes journal.txt and, last, summary.txt: PASS or FAIL.
 param([string]$Root)
 $ErrorActionPreference = 'Stop'
@@ -39,10 +41,14 @@ function Running { @(Get-Process -Name $image -ErrorAction SilentlyContinue) }
 # user would. The window of the menu exists as soon as the program runs, shown or not.
 function Start-ThenClose([string]$entry, [version]$version, [string]$label) {
     Expect ((Running).Count -eq 0) "$label`: the application already runs"
-    # Windows starts the application: while it still works on the package that was just
-    # installed, this can take much longer than the program itself, which is why the wait is long.
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Start-Process "shell:AppsFolder\$entry"
+    Wait-ThenClose $version $label $clock
+}
+# Waits for the window of the application that was just started, then closes it.
+function Wait-ThenClose([version]$version, [string]$label, [Diagnostics.Stopwatch]$clock) {
+    # Windows starts the application: while it still works on the package that was just
+    # installed, this can take much longer than the program itself, which is why the wait is long.
     $window = [IntPtr]::Zero
     while ($clock.Elapsed.TotalSeconds -lt 120) {
         # A null title, not an empty one: PowerShell would pass "" for $null.
@@ -63,8 +69,15 @@ function Start-ThenClose([string]$entry, [version]$version, [string]$label) {
     [void][Desktop]::PostMessageW($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     Expect ($process.WaitForExit(15000)) "$label`: the application did not leave when closed"
 }
+$setup = Join-Path $Root 'setup.exe'
+$bySetup = Test-Path -LiteralPath $setup
 function Install([string]$file, [version]$version, [string]$label) {
-    Add-AppxPackage -Path (Join-Path $Root $file)
+    if ($bySetup -and $file -eq 'new.msix') {
+        # Without a question: the machine already trusts the certificate.
+        $done = Start-Process -FilePath $setup -ArgumentList '--quiet' -Wait -PassThru
+        Expect ($done.ExitCode -eq 0) "$label`: the setup program ended with code $($done.ExitCode)"
+        Note "$label`: the setup program installed the package"
+    } else { Add-AppxPackage -Path (Join-Path $Root $file) }
     $found = Installed
     Expect ($found.Count -eq 1 -and [version]$found[0].Version -eq $version) "$label`: Windows has $(@($found | ForEach-Object { $_.PackageFullName }) -join ', ') after the installation of version $version"
     Note "$label`: installed $($found[0].PackageFullName)"
@@ -92,19 +105,42 @@ try {
         Expect ($previous.Name -eq $new.Name -and $previous.Version -lt $new.Version) "the previous package is $($previous.Name) $($previous.Version): not an older version of $($new.Name) $($new.Version)"
         $old = Install 'previous.msix' $previous.Version 'previous'
         Start-ThenClose $old $previous.Version 'previous'
+        if ($bySetup) {
+            # The setup program updates over a running application: it closes it.
+            Start-Process "shell:AppsFolder\$old"
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            while ((Running).Count -eq 0 -and $clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 250 }
+            Expect ((Running).Count -eq 1) 'update: the previous version did not start before the setup program'
+            Start-Sleep -Seconds 2
+        }
         $entry = Install 'new.msix' $new.Version 'update'
+        Expect ((Running).Count -eq 0) 'update: the application still runs after its update'
         Start-ThenClose $entry $new.Version 'update'
         # A shortcut or a pin made with the previous version names its entry.
         if ($old -cne $entry) { Start-ThenClose $old $new.Version 'update, by the entry of the previous version' }
-        $steps = "updated from $($previous.Version), started, closed, removed"
+        $steps = "updated from $($previous.Version)$(if ($bySetup) { ' by the setup program, over the running application' }), started, closed, removed"
     } else {
         Note 'no previous package: the update is not tested'
         $entry = Install 'new.msix' $new.Version 'installation'
+        if ($bySetup) { $steps = 'installed by the setup program, started, closed, removed' }
         Start-ThenClose $entry $new.Version 'installation'
     }
     Remove-AppxPackage -Package (Installed)[0].PackageFullName
     Expect ((Installed).Count -eq 0) 'the package is still there after its removal'
     Expect ((Running).Count -eq 0) 'the application still runs after the removal of its package'
+    if ($bySetup) {
+        # As a user runs it on a machine that trusts the certificate: nothing is asked, the
+        # package is installed and the application starts.
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $done = Start-Process -FilePath $setup -Wait -PassThru
+        Expect ($done.ExitCode -eq 0) "the setup program, run as a user does, ended with code $($done.ExitCode)"
+        $found = Installed
+        Expect ($found.Count -eq 1 -and [version]$found[0].Version -eq $new.Version) 'the setup program, run as a user does, did not install the package'
+        Wait-ThenClose $new.Version 'setup program run as a user does' $clock
+        Remove-AppxPackage -Package (Installed)[0].PackageFullName
+        Expect ((Installed).Count -eq 0) 'the package is still there after its second removal'
+        $steps += ', installed again and started by the setup program, removed'
+    }
     $verdict = "PASS $($new.Name) $($new.Version): $steps"
 } catch {
     $verdict = "FAIL $($_.Exception.Message)"

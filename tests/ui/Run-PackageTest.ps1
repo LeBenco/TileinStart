@@ -6,7 +6,10 @@
 #
 # pack.cmd names a package after its version: out\TileinStart_<version>_<architecture>.msix. The
 # package tested is the one of the version in the manifest, and the update starts from the
-# package of the highest earlier version found in out\. The
+# package of the highest earlier version found in out\. When pack.cmd built the setup program,
+# out\TileinStart_<version>_<architecture>_setup.exe, the test goes through it: it must refuse
+# to install while the certificate is not trusted, add the certificate when asked to with
+# administrator rights, then install the package. The
 # packages are signed with the development certificate, which the machine trusts for the time of
 # the test only. The steps themselves are in package-step.ps1, run on the desktop of the machine.
 # Results: build\package\<VM>\ (journal.txt, summary.txt).
@@ -15,6 +18,7 @@ param(
     [string[]]$VM = @('AgentWin10','AgentWin11Pro'),
     [string]$Package,
     [string]$Previous,
+    [string]$Setup,
     [string]$Certificate,
     [int]$TimeoutSeconds = 600,
     [string]$CredentialRoot = 'C:\ProgramData\FileSpacerTests'
@@ -30,11 +34,14 @@ if (!$Previous) {
         Where-Object { $_.Version -lt [version]$identity.Version } | Sort-Object Version | Select-Object -Last 1 -ExpandProperty Path
 }
 if (!$Certificate) { $Certificate = Join-Path $project 'out\TileinStart-devcert.cer' }
+if (!$Setup) { $Setup = [IO.Path]::ChangeExtension($Package, $null).TrimEnd('.') + '_setup.exe' }
+$hasSetup = Test-Path -LiteralPath $Setup
 $step = Join-Path $PSScriptRoot 'package-step.ps1'
 foreach ($file in $Package, $Certificate) { if (!(Test-Path -LiteralPath $file)) { throw "Missing $file. Run packaging\pack.cmd first." } }
 $thumbprint = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList $Certificate).Thumbprint
 $hasPrevious = $Previous -and (Test-Path -LiteralPath $Previous)
 Write-Output "Package: $Package"
+if ($hasSetup) { Write-Output "Setup program: $Setup" } else { Write-Output 'No setup program: the package is installed directly.' }
 if ($hasPrevious) { Write-Output "Update from: $Previous" }
 else { Write-Output 'No package of an earlier version: the update is not tested.' }
 $failures = 0
@@ -60,11 +67,21 @@ foreach ($name in $VM) {
                 if ($hasPrevious) { Copy-Item -ToSession $session -LiteralPath $Previous -Destination "$root\previous.msix" }
                 Copy-Item -ToSession $session -LiteralPath $Certificate -Destination "$root\dev.cer"
                 Copy-Item -ToSession $session -LiteralPath $step -Destination "$root\package-step.ps1"
+                if ($hasSetup) { Copy-Item -ToSession $session -LiteralPath $Setup -Destination "$root\setup.exe" }
                 if (!$trusted) {
-                    Invoke-Command -Session $session -ArgumentList $root -ScriptBlock {
-                        param($root)
-                        [void](Import-Certificate -FilePath "$root\dev.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople -ErrorAction Stop)
+                    Invoke-Command -Session $session -ArgumentList $root, $thumbprint, $hasSetup -ScriptBlock {
+                        param($root, $thumbprint, $hasSetup)
+                        $ErrorActionPreference = 'Stop'
+                        if (!$hasSetup) { [void](Import-Certificate -FilePath "$root\dev.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople); return }
+                        # This session has administrator rights and no desktop: what the setup program does without a window.
+                        $refused = Start-Process -FilePath "$root\setup.exe" -ArgumentList '--quiet' -Wait -PassThru
+                        if ($refused.ExitCode -ne 3) { throw "The setup program ended with code $($refused.ExitCode) instead of 3 while the certificate was not trusted." }
+                        if (@(Get-AppxPackage -Name 'Benco.TileinStart').Count) { throw 'The setup program installed the package while the certificate was not trusted.' }
+                        $added = Start-Process -FilePath "$root\setup.exe" -ArgumentList '--trust' -Wait -PassThru
+                        if ($added.ExitCode -ne 0) { throw "The setup program could not add the certificate: code $($added.ExitCode)." }
+                        if (!(Test-Path -LiteralPath "Cert:\LocalMachine\TrustedPeople\$thumbprint")) { throw 'The setup program did not add the certificate to the Trusted People of the machine.' }
                     }
+                    if ($hasSetup) { Write-Output 'The setup program refused to install before the certificate was trusted, then added it.' }
                 }
                 $done = Invoke-OnGuestDesktop -Session $session -Task "TisPackageTest-$id" -Execute 'powershell.exe' `
                     -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$root\package-step.ps1`" -Root `"$root`"" `
