@@ -1,0 +1,103 @@
+name: Submit Tile in Start to Chocolatey
+run-name: Chocolatey - ${{ inputs.tag }}${{ inputs.submit && ' - submission' || ' - check only' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published version to package (for example v1.1.0)'
+        required: true
+        type: string
+      submit:
+        description: 'Submit the package to Chocolatey. Unchecked: build it and check it only'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chocolatey
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+
+    steps:
+      - name: Check out the packaging scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Chocolatey package names the files of the release and their SHA-256. They are taken
+      # from the published release itself, not built again.
+      - name: Download the published package and its certificate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "The tag '$env:RELEASE_TAG' is not a version tag vX.Y.Z."
+          }
+
+          $release = gh release view "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --json isDraft,isPrerelease | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$release) {
+            throw "No release is published for $env:RELEASE_TAG."
+          }
+          if ($release.isDraft -or $release.isPrerelease) {
+            throw "The release $env:RELEASE_TAG is a draft or a prerelease."
+          }
+
+          $version = $env:RELEASE_TAG.Substring(1)
+          $package = "TileinStart_${version}.0_x64.msix"
+          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --dir build/release `
+            --pattern $package --pattern 'TileinStart-devcert.cer'
+          if ($LASTEXITCODE -ne 0) {
+            throw "The release $env:RELEASE_TAG does not provide $package and TileinStart-devcert.cer."
+          }
+
+          "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
+          "PACKAGE_FILE=build/release/$package" >> $env:GITHUB_ENV
+
+      - name: Build the Chocolatey package
+        shell: powershell
+        run: |
+          $built = ./packaging/chocolatey/pack.ps1 -Package $env:PACKAGE_FILE -Certificate build/release/TileinStart-devcert.cer `
+            -Release "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
+          if ($built.Version -ne $env:PACKAGE_VERSION) {
+            throw "The published package is version $($built.Version), not $env:PACKAGE_VERSION."
+          }
+
+      - name: Keep the package for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chocolatey-${{ env.RELEASE_TAG }}
+          path: build/chocolatey
+          if-no-files-found: error
+          retention-days: 30
+
+      # The real installation: Chocolatey downloads the published files on this runner.
+      - name: Check that the package installs and uninstalls
+        shell: powershell
+        run: ./packaging/chocolatey/check.ps1 -Version $env:PACKAGE_VERSION -Certificate build/release/TileinStart-devcert.cer
+
+      - name: Submit the package to the Chocolatey community repository
+        if: inputs.submit
+        shell: pwsh
+        env:
+          CHOCO_API_KEY: ${{ secrets.CHOCO_API_KEY }}
+        run: |
+          if (!$env:CHOCO_API_KEY) {
+            throw 'Configure the CHOCO_API_KEY Actions secret, then rerun this workflow. The package is in the artifact.'
+          }
+
+          choco push "build/chocolatey/tileinstart.$env:PACKAGE_VERSION.nupkg" --source https://push.chocolatey.org/ --api-key "$env:CHOCO_API_KEY" --no-progress
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Chocolatey refused the package. Look at its page for an existing submission or for comments of the moderation before trying again.'
+          }
+
+          "Submitted tileinstart $env:PACKAGE_VERSION. It becomes available once the moderation of Chocolatey has approved it: https://community.chocolatey.org/packages/tileinstart/$env:PACKAGE_VERSION" >> $env:GITHUB_STEP_SUMMARY
