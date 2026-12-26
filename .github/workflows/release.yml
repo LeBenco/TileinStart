@@ -181,6 +181,13 @@ jobs:
 
           $hash = (Get-FileHash -LiteralPath $env:PACKAGE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
           $setupHash = (Get-FileHash -LiteralPath $env:SETUP_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          # The file that tells the installed versions about this one describes this very package.
+          $update = [System.IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE 'out/TileinStart-update.txt'))
+          $size = (Get-Item -LiteralPath $env:PACKAGE_PATH).Length
+          if ($update -cne "TSUP`n$($env:RELEASE_TAG -replace '^v', '')`n$hash`n$size`n") {
+            throw "out/TileinStart-update.txt does not describe the package: $update"
+          }
+
           "PACKAGE_SHA256=$hash" >> $env:GITHUB_ENV
           "SETUP_SHA256=$setupHash" >> $env:GITHUB_ENV
           "Package: $env:PACKAGE_PATH`nSHA-256: $hash`n`nSetup program: $env:SETUP_PATH`nSHA-256: $setupHash" >> $env:GITHUB_STEP_SUMMARY
@@ -211,6 +218,7 @@ jobs:
               "$env:SETUP_PATH" `
               "$env:PACKAGE_PATH" `
               'out/TileinStart-devcert.cer' `
+              'out/TileinStart-update.txt' `
               --repo "$env:GITHUB_REPOSITORY" `
               --clobber
           } else {
@@ -218,6 +226,7 @@ jobs:
               "$env:SETUP_PATH" `
               "$env:PACKAGE_PATH" `
               'out/TileinStart-devcert.cer' `
+              'out/TileinStart-update.txt' `
               --repo "$env:GITHUB_REPOSITORY" `
               --verify-tag `
               --title "Tile in Start $($env:RELEASE_TAG -replace '^v', '')" `

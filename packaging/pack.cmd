@@ -37,6 +37,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$s='CN=Benco'; $c=Get-Ch
 
 echo OK - %PACKAGE%
 
+rem What the application reads to know that a version is out: see src\update.h. Written once the package is signed, for it holds its hash.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=Get-Item -LiteralPath '%PACKAGE%'; $v=[version]'%VERSION%'; $h=(Get-FileHash -LiteralPath $p.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); [IO.File]::WriteAllText((Join-Path (Get-Location) 'out\TileinStart-update.txt'),('TSUP',$v.ToString(3),$h,$p.Length,'' -join [char]10),[Text.Encoding]::ASCII)" || exit /b 9
+
 rem Setup program: it carries the package and its certificate, has the certificate trusted, then installs the package.
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" ( echo Visual Studio not found ^(vswhere^) & exit /b 7 )
