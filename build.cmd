@@ -12,9 +12,9 @@ rem Appends one inert null byte to the executable, so that its hash is not one t
 set "PAD=1"
 for %%A in (%*) do if /i "%%~A"=="nopad" set "PAD=0"
 set "CFLAGS=/nologo /std:c++17 /await /utf-8 /EHsc /MP /W4 /O1 /MT /Gy /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /Iexternal\wil /Fo:build\"
-set "LIBS=windowsapp.lib user32.lib advapi32.lib shell32.lib shlwapi.lib propsys.lib gdi32.lib gdiplus.lib dwmapi.lib comctl32.lib comdlg32.lib ole32.lib oleaut32.lib uiautomationcore.lib uuid.lib powrprof.lib secur32.lib wtsapi32.lib windowscodecs.lib uxtheme.lib"
+set "LIBS=windowsapp.lib user32.lib advapi32.lib shell32.lib shlwapi.lib propsys.lib gdi32.lib gdiplus.lib dwmapi.lib comctl32.lib comdlg32.lib ole32.lib oleaut32.lib uiautomationcore.lib uuid.lib powrprof.lib secur32.lib wtsapi32.lib windowscodecs.lib uxtheme.lib wininet.lib bcrypt.lib version.lib"
 rc /nologo /c65001 /fo build\menu.res src\menu.rc || exit /b 5
-cl %CFLAGS% src\main.cpp src\view.cpp src\model.cpp src\language.cpp src\shell.cpp src\start.cpp src\sidebar_menu.cpp src\settings.cpp src\command.cpp src\crash.cpp src\diagnostic.cpp src\icon_core.cpp src\icons.cpp src\native-file-selector.cpp src\picker.cpp build\menu.res /Fe:out\TileinStart.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /OPT:REF /OPT:ICF /MAP:out\TileinStart.map %LIBS% || exit /b 6
+cl %CFLAGS% src\main.cpp src\view.cpp src\model.cpp src\language.cpp src\shell.cpp src\start.cpp src\sidebar_menu.cpp src\settings.cpp src\command.cpp src\crash.cpp src\diagnostic.cpp src\icon_core.cpp src\icons.cpp src\native-file-selector.cpp src\picker.cpp src\update.cpp build\menu.res /Fe:out\TileinStart.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /OPT:REF /OPT:ICF /MAP:out\TileinStart.map %LIBS% || exit /b 6
 if "%PAD%"=="1" (
   del /q build\pad.bin >nul 2>nul
   fsutil file createnew build\pad.bin 1 >nul || exit /b 11
@@ -24,9 +24,9 @@ if "%PAD%"=="1" (
   echo     null byte appended to the file
 )
 if /i "%~1"=="test" (
-  cl %CFLAGS% tests\model_tests.cpp build\model.obj build\language.obj /Fe:build\model_tests.exe /link %LIBS% || exit /b 7
+  cl %CFLAGS% tests\model_tests.cpp build\model.obj build\language.obj build\update.obj /Fe:build\model_tests.exe /link %LIBS% || exit /b 7
   build\model_tests.exe || exit /b 8
-  cl %CFLAGS% tests\render.cpp build\view.obj build\shell.obj build\model.obj build\language.obj build\start.obj build\sidebar_menu.obj build\settings.obj build\command.obj build\crash.obj build\diagnostic.obj build\icon_core.obj build\icons.obj build\native-file-selector.obj build\picker.obj /Fe:build\render.exe /link /SUBSYSTEM:CONSOLE /MANIFEST:EMBED %LIBS% || exit /b 9
+  cl %CFLAGS% tests\render.cpp build\view.obj build\shell.obj build\model.obj build\language.obj build\start.obj build\sidebar_menu.obj build\settings.obj build\command.obj build\crash.obj build\diagnostic.obj build\icon_core.obj build\icons.obj build\native-file-selector.obj build\picker.obj build\update.obj /Fe:build\render.exe /link /SUBSYSTEM:CONSOLE /MANIFEST:EMBED %LIBS% || exit /b 9
   pushd build
   render.exe || exit /b 10
   popd

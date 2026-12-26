@@ -32,6 +32,7 @@ struct Appearance {
     bool scrollVertical=true, scrollHorizontal=true;
     wstring image;
     wstring language; // Locale name. Empty follows Windows.
+    bool updates=false; // Look for a new version once a week.
 };
 // A position counts tile steps and inter-group spacing separately so that it
 // survives changes in tile size, screen resolution and DPI.

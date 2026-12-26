@@ -50,6 +50,17 @@ The settings open at the first run. **Turn on Tile in Start** replaces the Windo
 
 In **Customize tile**, a double-click on the preview opens the icon picker taken from [IconicFolders](https://github.com/LeBenco/IconicFolders). It has three tabs: **Image or icon** (ICO, PNG, JPEG, BMP), **Another folder** (take the icon of a folder) and **Icon catalogue** (Windows collections, or an EXE or a DLL added to the list). It opens on the icon in place: that of the program, an icon taken from an EXE or a DLL, or a picture. Tile in Start keeps a reference to the chosen file and does not copy it. The size of the window, the last folder and the added sources are remembered in `HKCU\Software\TileinStart\IconPicker`.
 
+## Updates
+
+The **About** tab of the settings gives the version, the license and the address of the project. When it opens, it asks GitHub whether a newer version is out.
+
+- Installed as a package, Tile in Start offers to install it. It downloads the package, compares it with the size and the SHA-256 published with the release, then hands it to Windows. Windows accepts it only when it carries the signature of the version already installed, closes Tile in Start, installs the new version and starts it again. No administrator rights are needed. The settings in progress are saved first.
+- As a stand-alone program, it opens the page of the release.
+
+**Look for a new version every week** does the same by itself and shows a notification when it finds one. It is off by default. It has no timer: the date of the last check is looked at when the menu opens.
+
+These checks, and the download that you accept, are the only network accesses of Tile in Start. They send nothing but the request itself, which names the version in use.
+
 ## Language
 
 Tile in Start is displayed in the language of Windows. To choose another one, open **Tile in Start settings**, select the **Language**, then **Save**. The change is immediate. English and French are provided. When Windows uses a language without a translation, Tile in Start is in English.
@@ -70,6 +81,7 @@ From the root of the folder, run `build.cmd` under cmd, `.\build.cmd` under Powe
 
 - `TileinStart.exe` opens the settings, also when the program is already active. If the settings are already open, the same dialog comes back to the front.
 - `TileinStart.exe --hidden` turns Tile in Start on at launch without showing the settings or the grid. It is the mode used at sign-in.
+- `TileinStart.exe --about` opens the settings on their **About** tab. Windows uses it after an update, together with `--hidden` when Tile in Start was on.
 - `TileinStart.exe --diagnostic` adds local measurements to `%LOCALAPPDATA%\TileinStart\timing.tsv`.
 - When it stops on an unhandled error, Tile in Start writes `crash-<date>-<time>.log` in `%LOCALAPPDATA%\TileinStart`. The file gives the cause, the call stack as module+offset, the version and the last actions of the program. It stays on the computer, and only the ten most recent are kept. The offsets are read with `out\TileinStart.map`, produced by the same build: the `build` line of the log must match the `Timestamp` line of that file.
 - `build.cmd test` builds again and runs the layout and rendering tests, which need no desktop. They check the animations of the menu, so the animations of Windows must be on. The test picture uses demonstration data.
@@ -80,7 +92,7 @@ From the root of the folder, run `build.cmd` under cmd, `.\build.cmd` under Powe
 
 The build needs the Visual Studio 2022 Build Tools with MSVC x64 and a Windows 10 or 11 SDK; it is checked with MSVC 14.44 and the SDK 10.0.19041.0, and on GitHub with the `windows-2022` image. `vswhere` finds the tools and `vcvars64` prepares the x64 build. The C++17 code uses Win32, GDI+, Shell COM, UI Automation and Windows.Data.Json. This choice gives direct access to the Explorer button and to Windows identifiers with a single small executable. The C++ runtime is linked statically. The `/await` option answers the requirements of the C++/WinRT headers of that SDK. No download, NuGet package or additional .NET runtime is required.
 
-Two workflows run on GitHub. `tests.yml` builds the application and runs `build.cmd test`. `release.yml` runs on a version tag: it reuses those tests, checks that the tag, `src/version.rc` and the manifest carry the same version, signs the package, builds the setup program and publishes them with the notes of [CHANGELOG.md](CHANGELOG.md).
+Two workflows run on GitHub. `tests.yml` builds the application and runs `build.cmd test`. `release.yml` runs on a version tag: it reuses those tests, checks that the tag, `src/version.rc` and the manifest carry the same version, signs the package, builds the setup program and publishes them with the notes of [CHANGELOG.md](CHANGELOG.md) and `TileinStart-update.txt`, the file that tells the installed versions about this one.
 
 ## Usage
 
@@ -156,7 +168,7 @@ The default background takes the Windows wallpaper, cropped and darkened. A loca
 
 In **Tile in Start settings** and **Customize**, the menu shows the changes while you make them. Moving the window lets you uncover the tiles. **Save** keeps the settings. **Cancel**, Esc or closing the window restores the previous state. The settings of a tile keep priority over the general values.
 
-The general settings dialog has four tabs: **General** (language, menu animation, active menu), **Layout** (tiles per row, labels, scrolling), **Tiles** (color, transparency, declared backgrounds, zoom, trimming) and **Background** (menu background, tint, blur, open folders). The two colors can be typed in hexadecimal, chosen in the Windows palette or picked on the screen with the color picker. In **Menu background**, choose the Windows wallpaper, a solid color or a picture. The **Tint strength** acts on the wallpaper and on pictures. The **Background image blur** slider blurs them, from 0 % (sharp picture) to 100 %; it does not apply to a solid color. The blur shows behind the dialog while you set it. It is computed once, when the picture or the setting changes, on a reduced copy of the picture: displaying the menu costs no more than with a sharp picture.
+The general settings dialog has five tabs: **General** (language, menu animation, active menu), **Layout** (tiles per row, labels, scrolling), **Tiles** (color, transparency, declared backgrounds, zoom, trimming), **Background** (menu background, tint, blur, open folders) and **About** (version, license, [updates](#updates)). The two colors can be typed in hexadecimal, chosen in the Windows palette or picked on the screen with the color picker. In **Menu background**, choose the Windows wallpaper, a solid color or a picture. The **Tint strength** acts on the wallpaper and on pictures. The **Background image blur** slider blurs them, from 0 % (sharp picture) to 100 %; it does not apply to a solid color. The blur shows behind the dialog while you set it. It is computed once, when the picture or the setting changes, on a reduced copy of the picture: displaying the menu costs no more than with a sharp picture.
 
 **Open folders background** and **Open folders transparency** apply to all folders. Without a setting, an open folder takes the tint of the menu and its strength. In **Customize**, a folder can have its own background, which has priority over the general setting. **Default** goes back to the previous level. A folder opens during the change to show the result.
 

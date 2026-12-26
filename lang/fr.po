@@ -367,6 +367,60 @@ msgstr "Largeur"
 msgid "Height"
 msgstr "Hauteur"
 
+msgid "About"
+msgstr "À propos"
+
+msgid "<a>GNU General Public License, version 3</a>"
+msgstr "<a>Licence publique générale GNU, version 3</a>"
+
+msgid "<a>Tile in Start on GitHub</a>"
+msgstr "<a>Tile in Start sur GitHub</a>"
+
+msgid "Check for updates"
+msgstr "Rechercher une nouvelle version"
+
+msgid "Look for a new version every week"
+msgstr "Vérifier les mises à jour chaque semaine"
+
+msgid "Looking for a new version…"
+msgstr "Recherche d’une nouvelle version…"
+
+msgid "This is the latest version."
+msgstr "Cette version est la plus récente."
+
+msgid "A new version is available."
+msgstr "Une nouvelle version est disponible."
+
+msgid "A new version can be downloaded from GitHub."
+msgstr "Une nouvelle version peut être téléchargée depuis GitHub."
+
+msgid "Downloading: {0} %"
+msgstr "Téléchargement : {0} %"
+
+msgid "Installing. Tile in Start closes, then starts again."
+msgstr "Installation. Tile in Start se ferme, puis redémarre."
+
+msgid "Install version {0}"
+msgstr "Installer la version {0}"
+
+msgid "Show version {0}"
+msgstr "Voir la version {0}"
+
+msgid "Unable to look for a new version: {0}"
+msgstr "Recherche impossible : {0}"
+
+msgid "The update failed: {0}"
+msgstr "Échec de la mise à jour : {0}"
+
+msgid "Install version {0} of Tile in Start?"
+msgstr "Installer la version {0} de Tile in Start ?"
+
+msgid "It is downloaded from GitHub and checked. Windows then closes Tile in Start, installs the new version and starts it again. Your settings are saved first."
+msgstr "Elle est téléchargée depuis GitHub et vérifiée. Windows ferme ensuite Tile in Start, installe la nouvelle version et la redémarre. Vos réglages sont enregistrés avant."
+
+msgid "Version {0} is available. Click here to see it in the settings."
+msgstr "La version {0} est disponible. Cliquez ici pour la voir dans les réglages."
+
 msgid "Label text"
 msgstr "Texte du libellé"
 

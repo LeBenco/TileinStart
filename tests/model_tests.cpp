@@ -1,4 +1,5 @@
 #include "../src/language.h"
+#include "../src/update.h"
 #include <roapi.h>
 #include <cassert>
 #include <fstream>
@@ -73,8 +74,44 @@ void checkTranslations() {
     select(L"en");
     std::cout << "PASS translations, PO syntax, language choice and group names\n";
 }
+// What a release publishes about its package, and when the weekly check is due.
+void checkUpdates() {
+    using namespace update;
+    const std::string hash="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const auto file=[&hash](const std::string& version,const std::string& size,const std::string& digest={}) {
+        return "TSUP\n"+version+"\n"+(digest.empty()?hash:digest)+"\n"+size+"\n";
+    };
+    const auto release=parse(file("1.12.3","551834"));
+    assert(release && release->version==(Version{1,12,3}) && release->sha256==hash && release->size==551834);
+    assert(text(release->version)==L"1.12.3");
+    assert(packageAddress(release->version)==L"https://github.com/LeBenco/TileinStart/releases/download/v1.12.3/TileinStart_1.12.3.0_x64.msix");
+    assert(releaseAddress(release->version)==L"https://github.com/LeBenco/TileinStart/releases/tag/v1.12.3");
+    // Compared number by number, not as texts.
+    assert((Version{1,10,0}>Version{1,9,9}) && (Version{2,0,0}>Version{1,99,99}) && !(Version{1,1,1}>Version{1,1,1}));
+    // The largest package is taken, one byte more is not; neither is an empty one.
+    const auto most=std::to_string(largestPackage),more=std::to_string(largestPackage+1);
+    assert(parse(file("1.2.0",most)) && !parse(file("1.2.0",more)));
+    assert(parse(file("1.2.0","1")) && !parse(file("1.2.0","0")) && !parse(file("1.2.0","01")) && !parse(file("1.2.0","-1")) && !parse(file("1.2.0","")));
+    assert(!parse(file("1.2.0","99999999999999999999")));
+    assert(parse(file("0.0.0","1")) && parse(file("9999.0.1","1")) && !parse(file("10000.0.1","1")));
+    for (const auto* version:{"","1","1.2","1.2.3.4","1.2.","1..3",".1.2","1.2.x","v1.2.3","1.2.3 ","01.2.3","1.-2.3","../../1"}) assert(!parse(file(version,"1")));
+    assert(!parse(file("1.2.0","1",hash.substr(1))) && !parse(file("1.2.0","1",hash+"0")) && !parse(file("1.2.0","1","G"+hash.substr(1))));
+    const auto good=file("1.2.0","1");
+    assert(parse(good) && !parse({}) && !parse(good.substr(1)) && !parse(good.substr(0,good.size()-1)) && !parse(good+"\n") && !parse(good+good));
+    assert(!parse("<!DOCTYPE html>\n<html>\n<body>\n</body>\n"));
+    // A week, neither less nor more. A last check dated in the future does not stop them all.
+    constexpr std::uint64_t week=7ull*24*3600*10000000,last=week*1000;
+    assert(due(0,last) && !due(last,last) && !due(last,last+week-1) && due(last,last+week) && due(last+1,last));
+    // Without a window to tell, as in a test profile, nothing is looked for.
+    check();
+    checkWhenDue();
+    assert(state().step==Step::Idle);
+    assert(!packaged() && !describe(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)).empty() && describe(static_cast<HRESULT>(0xA0000001))==L"0xA0000001");
+    std::cout << "PASS updates: published file, addresses, order of versions, weekly check\n";
+}
 int main() {
     checkTranslations();
+    checkUpdates();
     if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return 2;
     vector<App> catalog{{L"Test!App",L"Editor",{}},{L"Music",L"Editor",{}},
         {L"Word",L"Word processor",expanded(L"%TEMP%\\Test.lnk")}};
@@ -86,7 +123,7 @@ int main() {
     l.groups.push_back({L"Work",{}});
     l.move(0,1,1,0);
     auto& t=l.groups[1].tiles[0];
-    l.style.columns=5; l.style.tint=0x235567; l.style.zoom=115; l.style.blur=35; l.style.animation=Animation::FadeAndSlide; t.opacity=40; t.labels=Always; t.x=-19; t.y=47; t.scale=175; t.color=0x123456; t.title=L"Spaces \"œ\""; t.image=L"D:\\photo.png"; t.imageIndex=-7; t.replacePlate=1; l.style.replacePlate=true; l.style.scrollVertical=false;
+    l.style.columns=5; l.style.tint=0x235567; l.style.zoom=115; l.style.blur=35; l.style.animation=Animation::FadeAndSlide; l.style.updates=true; t.opacity=40; t.labels=Always; t.x=-19; t.y=47; t.scale=175; t.color=0x123456; t.title=L"Spaces \"œ\""; t.image=L"D:\\photo.png"; t.imageIndex=-7; t.replacePlate=1; l.style.replacePlate=true; l.style.scrollVertical=false;
     auto copy=t;
     l.remove(0,L"music");
     assert(!l.sync(list) && !l.find(L"music"));
@@ -127,6 +164,7 @@ int main() {
     assert(!l.style.scrollVertical && l.style.scrollHorizontal && Layout{}.style.scrollVertical);
     assert(l.style.blur==35 && Layout{}.style.blur==0);
     assert(l.style.animation==Animation::FadeAndSlide && Layout{}.style.animation==Animation::Fade);
+    assert(l.style.updates && !Layout{}.style.updates);
     assert(l.find(L"TEST!app")==&after);
     l.move(2,0,2,2);
     assert(l.groups[2].tiles[0].app.id==L"New!App");

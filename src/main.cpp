@@ -8,6 +8,7 @@
 #include <shlobj.h>
 #include "sidebar_menu.h"
 #include "language.h"
+#include "update.h"
 #include "crash.h"
 #include <wrl/client.h>
 #include <appmodel.h>
@@ -263,7 +264,7 @@ void followWallpaper() {
 // The settings of the desktop are in the registry whoever changes them: Windows is asked to say
 // when they change. It says so once: the main thread, which lasts as long as the program, asks
 // again each time. Nothing is looked at in between.
-constexpr UINT desktopChanged=WM_APP+26;
+constexpr UINT desktopChanged=WM_APP+26,updateChanged=WM_APP+27,updateNotice=WM_APP+28;
 HKEY desktopKey=nullptr;
 HANDLE desktopEvent=nullptr,desktopWait=nullptr;
 void CALLBACK desktopSignal(void*,BOOLEAN) {PostMessageW(hwnd,desktopChanged,0,0);}
@@ -1877,6 +1878,7 @@ void showMenu(bool request=true,WPARAM release=0,bool nativeStart=false) {
     }
     trace(L"paint\t"+to_wstring(millis(before))+L"\t"+to_wstring(tileCount()));
     if (request) requestSync();
+    if (!lab && layout.style.updates) update::checkWhenDue();
 }
 void hideMenu() {
     if (!fade.open) return;
@@ -2024,8 +2026,18 @@ bool switchStart() {
         L"Tile in Start",MB_ICONWARNING);
     return customStart;
 }
+// The settings in progress are saved first: this program is closed to be replaced. It comes
+// back on the tab that says which version runs, with the Start menu it has now.
+void installUpdate() {
+    if (draftStyle) {
+        layout.style=*draftStyle;
+        save();
+    }
+    update::install(customStart?L"--hidden --about":L"--about");
+}
 void finishSettings(bool commit) {
     settings=nullptr;
+    update::cancel();
     if (draftStyle) {
         if (commit) {
             layout.style=*draftStyle;
@@ -2040,18 +2052,43 @@ void finishSettings(bool commit) {
     if (!customStart) PostMessageW(hwnd,WM_CLOSE,0,0);
     else if (fade.open) SetForegroundWindow(hwnd);
 }
-void showSettings() {
+void showSettings(bool about=false) {
     if (!settings) {
-        settings=editAppearance(layout.style,customStart,{previewStyle,switchStart,startsAtLogin,finishSettings});
+        settings=editAppearance(layout.style,customStart,{previewStyle,switchStart,startsAtLogin,finishSettings,installUpdate});
         if (!settings) {
             MessageBoxW(hwnd,tr(L"Unable to open the settings."),L"Tile in Start",MB_ICONERROR);
             if (!customStart) PostMessageW(hwnd,WM_CLOSE,0,0);
             return;
         }
     }
+    if (about) showAbout(settings);
     if (fade.open) SetWindowPos(settings,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);
     ShowWindow(settings,SW_SHOWNORMAL);
     SetForegroundWindow(GetLastActivePopup(settings));
+}
+// The notification of a version found by the weekly check. Its icon stands in the notification
+// area for as long as the notification does.
+NOTIFYICONDATAW updateIcon() {
+    NOTIFYICONDATAW icon{sizeof(icon)};
+    icon.hWnd=hwnd;
+    icon.uID=1;
+    return icon;
+}
+void announceUpdate(const update::Release& release) {
+    auto icon=updateIcon();
+    icon.uFlags=NIF_ICON|NIF_MESSAGE|NIF_INFO;
+    icon.uCallbackMessage=updateNotice;
+    icon.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1));
+    icon.dwInfoFlags=NIIF_USER|NIIF_RESPECT_QUIET_TIME;
+    wcsncpy_s(icon.szInfoTitle,L"Tile in Start",_TRUNCATE);
+    wcsncpy_s(icon.szInfo,tr(L"Version {0} is available. Click here to see it in the settings.",update::text(release.version)).c_str(),_TRUNCATE);
+    if (!Shell_NotifyIconW(NIM_ADD,&icon)) return;
+    icon.uVersion=NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION,&icon);
+}
+void endAnnouncement() {
+    auto icon=updateIcon();
+    Shell_NotifyIconW(NIM_DELETE,&icon);
 }
 void previewTile(const Tile& tile,const Picture& image) {
     const auto* saved=layout.find(tile.app.id);
@@ -2750,6 +2787,25 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
             showSettings();
         }
         return 0;
+    case updateChanged: {
+        const auto now=update::state();
+        if (settings) showUpdate(settings);
+        else if (now.step==update::Step::Available && now.automatic) announceUpdate(now.release);
+        return 0;
+    }
+    case updateNotice:
+        switch (LOWORD(lp)) {
+        case NIN_BALLOONUSERCLICK: case NIN_SELECT: case NIN_KEYSELECT:
+            endAnnouncement();
+            if (!busy && !quitting) {
+                if (fade.open) hideMenu();
+                showSettings(true);
+            }
+            break;
+        case NIN_BALLOONTIMEOUT: case NIN_BALLOONHIDE: endAnnouncement();break;
+        default: break;
+        }
+        return 0;
     case toggleMenu:
         if (!customStart || busy || quitting) return 0;
         if (lp) {
@@ -2831,6 +2887,7 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         return 0;
     case WM_DESTROY:
         if (settings) DestroyWindow(settings);
+        endAnnouncement();
         drawer.reset();finder.reset();editing.reset();folderView.reset();dragging=false;finishAnimation();PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(w,m,wp,lp);
@@ -2882,7 +2939,7 @@ int application(HINSTANCE instance, PCWSTR args) {
     GdiplusStartupInput input;
     ULONG_PTR token{};
     if (GdiplusStartup(&token,&input,nullptr)!=Ok) return 5;
-    INITCOMMONCONTROLSEX init{sizeof(init),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_TAB_CLASSES};
+    INITCOMMONCONTROLSEX init{sizeof(init),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_TAB_CLASSES|ICC_UPDOWN_CLASS|ICC_LINK_CLASS};
     InitCommonControlsEx(&init);
     taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
     if (lab) sceneRequest=RegisterWindowMessageW(L"TileinStart.Lab.Scene");
@@ -2899,11 +2956,14 @@ int application(HINSTANCE instance, PCWSTR args) {
     cancel=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     readingWanted=CreateEventW(nullptr,FALSE,FALSE,nullptr);
     watchDesktop();
+    if (!lab) update::watch(hwnd,updateChanged);
+    // Both options at once: Windows has just updated the program, which was in use. What starts
+    // at sign-in is written again, for its file has moved.
+    const bool about=options.find(L"--about")!=wstring::npos;
+    if (hidden && about) configureLogin(true);
     if (hidden || lab || startsAtLogin()) enableStart();
-    if (!hidden) {
-        if (lab) showMenu(false);
-        else showSettings();
-    }
+    if (lab && !hidden) showMenu(false);
+    else if (!hidden || about) showSettings(about);
     MSG msg{};
     while (GetMessageW(&msg,nullptr,0,0)>0) {
         if (msg.message==WM_SYSKEYDOWN && msg.wParam==VK_F4 && (HIWORD(msg.lParam)&KF_ALTDOWN)) continue;
@@ -2919,6 +2979,7 @@ int application(HINSTANCE instance, PCWSTR args) {
         DispatchMessageW(&msg);
     }
     SetEvent(cancel);
+    update::stop();
     unwatchDesktop();
     stopListening();
     for (auto& entry : activations) entry.second.worker.join();

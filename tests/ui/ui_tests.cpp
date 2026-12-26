@@ -616,7 +616,7 @@ HWND openSettings(const Menu& menu) {
     input::click(centre(scene.side(L"style").r));
     HWND settings=nullptr;
     until([&] {settings=dialog(menu,STYLE_TABS);return settings!=nullptr;},L"the settings open",10000);
-    expect(SendMessageW(GetDlgItem(settings,STYLE_TABS),TCM_GETITEMCOUNT,0,0)==4,L"the settings do not have four tabs");
+    expect(SendMessageW(GetDlgItem(settings,STYLE_TABS),TCM_GETITEMCOUNT,0,0)==5,L"the settings do not have five tabs");
     firstTab(settings);
     return settings;
 }
@@ -1037,7 +1037,8 @@ void launchApplication() {
     input::click(centre(scene.need(CharacterMap).r));
     startedThenClosed(menu,L"charmap.exe",L"Character Map");
 }
-// The settings have four tabs, each with its own controls, and save a box ticked on the third one.
+// The settings have five tabs, each with its own controls, and save a box ticked on the third
+// one and on the last. A test profile never looks for a new version.
 void settingsTabs() {
     const auto layout=fixture();
     Menu menu(&layout);
@@ -1052,11 +1053,16 @@ void settingsTabs() {
     until([&] {return shown()==4;},L"the third tab shows the settings of the tiles alone",8000);
     nextTab(settings);
     until([&] {return shown()==8;},L"the fourth tab shows the background settings alone",8000);
-    stepTab(settings,-1);
-    until([&] {return shown()==4;},L"the left arrow comes back to the tiles",8000);
+    nextTab(settings);
+    until([&] {return shown()==0 && IsWindowVisible(GetDlgItem(settings,LOGO)) && IsWindowVisible(GetDlgItem(settings,SOURCE_LINK));},L"the last tab shows what the program is",8000);
+    expect(textOf(GetDlgItem(settings,ABOUT_COPYRIGHT)).find(L"Benco")!=wstring::npos && textOf(GetDlgItem(settings,ABOUT_NAME)).find(L'.')!=wstring::npos,L"the version or the copyright is missing");
+    expect(textOf(GetDlgItem(settings,UPDATE_STATUS)).empty() && IsWindowEnabled(GetDlgItem(settings,UPDATE_ACTION)),L"a test profile looked for a new version");
+    tick(settings,UPDATE_WEEKLY,true);
+    selectTab(settings,2);
+    until([&] {return shown()==4;},L"the third tab shows the settings of the tiles again",8000);
     tick(settings,PLATE_STYLE,true);
     saveSettings(settings);
-    until([&] {return menu.saved().style.replacePlate;},L"the setting is saved",8000);
+    until([&] {const auto style=menu.saved().style;return style.replacePlate && style.updates;},L"the settings of both tabs are saved",8000);
 }
 // Groups past the right edge: the wheel scrolls sideways with Shift, down without. Each way can be
 // switched off in the settings, and the groups are then laid out to fit.
@@ -1574,7 +1580,7 @@ void dialogTexts() {
         const wstring in=wstring(L" in ")+language;
         int measured=0;
         HWND settings=openSettings(menu);
-        for (int tab=0;tab<4;++tab) {
+        for (int tab=0;tab<5;++tab) {
             if (tab) nextTab(settings);
             measured+=textsFit(settings,L"tab "+std::to_wstring(tab+1)+L" of the settings"+in);
             const HWND arrows=FindWindowExW(GetDlgItem(settings,STYLE_TABS),nullptr,L"msctls_updown32",nullptr);

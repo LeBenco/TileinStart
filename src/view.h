@@ -49,10 +49,13 @@ struct StyleActions {
     bool (*switchStart)();
     bool (*startsAtLogin)();
     void (*finish)(bool);
+    void (*update)(); // Installs the new version that was found.
 };
 using PreviewTile=void(*)(const Tile&,const Picture&);
 // The last picture shows the contents of a folder that has no image.
 bool editTile(HWND,Tile&,const Appearance&,PreviewTile,const Picture& contents={});
 HWND editAppearance(const Appearance&,bool active,const StyleActions&);
+void showAbout(HWND settings);  // Selects the last tab of the settings.
+void showUpdate(HWND settings); // Shows there how the search for a new version stands.
 void centerEdit(HWND field);
 }

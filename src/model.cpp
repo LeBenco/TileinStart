@@ -430,6 +430,7 @@ void Layout::save(const fs::path& path) const {
     num(options,L"opacity",style.opacity); put(options,L"image",style.image);
     num(options,L"blur",style.blur);
     num(options,L"animation",static_cast<int>(style.animation));
+    options.SetNamedValue(L"updates",JsonValue::CreateBooleanValue(style.updates));
     if (!style.language.empty()) put(options,L"language",style.language);
     options.SetNamedValue(L"wallpaper",JsonValue::CreateBooleanValue(style.wallpaper));
     options.SetNamedValue(L"trim",JsonValue::CreateBooleanValue(style.trim));
@@ -487,6 +488,7 @@ Layout Layout::load(const fs::path& path) {
         a.scrollVertical=!o.HasKey(L"scrollVertical") || o.GetNamedBoolean(L"scrollVertical");
         a.scrollHorizontal=!o.HasKey(L"scrollHorizontal") || o.GetNamedBoolean(L"scrollHorizontal");
         if (o.HasKey(L"language")) a.language=str(o,L"language");
+        a.updates=o.HasKey(L"updates") && o.GetNamedBoolean(L"updates");
     }
     layout.initialized=root.GetNamedBoolean(L"initialized");
     for (auto s : root.GetNamedArray(L"previous")) layout.previous.insert(s.GetString().c_str());

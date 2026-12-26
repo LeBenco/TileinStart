@@ -5,6 +5,11 @@
 #include <windowsx.h>
 #include "menu.h"
 #include "language.h"
+#include "update.h"
+#include <shellapi.h>
+#include <shlwapi.h>
+#include <wil/com.h>
+#include <wil/resource.h>
 
 namespace tis {
 using namespace Gdiplus;
@@ -444,12 +449,16 @@ struct StyleEditor {
     vector<language::Choice> languages{};
     ColorField tiles{},tint{TINT_HEX,TINT_CTL,TINT_PICKER,TINT_LABEL},folders=folderField;
     vector<std::pair<HWND,int>> pages{}; // Each control of a tab, with the index of that tab.
+    Picture logo{};
+    wil::unique_hfont nameFont{};
+    bool looked=false; // For a new version, since the settings opened.
+    static constexpr int about=4; // The index of the last tab.
 
     // The resource lays the settings of each tab one band below those of the previous tab. Every
     // control moves up to the page and remembers its tab. What stands under the tabs stays.
     void arrangeTabs(HWND h) {
         const auto tabs=GetDlgItem(h,STYLE_TABS);
-        for (const auto title:{tr(L"General"),tr(L"Layout"),tr(L"Tiles"),tr(L"Background")}) {
+        for (const auto title:{tr(L"General"),tr(L"Layout"),tr(L"Tiles"),tr(L"Background"),tr(L"About")}) {
             TCITEMW item{};
             item.mask=TCIF_TEXT;
             item.pszText=const_cast<PWSTR>(title);
@@ -469,8 +478,67 @@ struct StyleEditor {
         }
         showTab(0);
     }
-    void showTab(int tab) const {
+    void showTab(int tab) {
         for (const auto& page:pages) ShowWindow(page.first,page.second==tab?SW_SHOWNA:SW_HIDE);
+        // The tab says whether this version is the last one: it asks once.
+        if (tab==about && !std::exchange(looked,true) && update::state().step!=update::Step::Available) update::check();
+    }
+    void loadAbout(HWND h) {
+        const auto instance=GetModuleHandleW(nullptr);
+        if (const auto found=FindResourceW(instance,MAKEINTRESOURCEW(ID_LOGO),RT_RCDATA)) {
+            const wil::com_ptr_nothrow<IStream> stream(SHCreateMemStream(static_cast<const BYTE*>(LockResource(LoadResource(instance,found))),SizeofResource(instance,found)));
+            if (stream) logo=std::make_shared<Bitmap>(stream.get());
+        }
+        LOGFONTW font{};
+        GetObjectW(reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0)),sizeof(font),&font);
+        font.lfHeight=font.lfHeight*8/5;
+        font.lfWeight=FW_SEMIBOLD;
+        nameFont.reset(CreateFontIndirectW(&font));
+        SendDlgItemMessageW(h,ABOUT_NAME,WM_SETFONT,reinterpret_cast<WPARAM>(nameFont.get()),FALSE);
+        SetDlgItemTextW(h,ABOUT_NAME,(L"Tile in Start "+update::text(update::current())).c_str());
+        SetDlgItemTextW(h,ABOUT_COPYRIGHT,(L"Copyright "+update::copyright()).c_str());
+        showUpdate(h);
+    }
+    void drawLogo(const DRAWITEMSTRUCT& d) const {
+        FillRect(d.hDC,&d.rcItem,GetSysColorBrush(COLOR_3DFACE));
+        if (!logo) return;
+        Graphics g(d.hDC);
+        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        const auto side=static_cast<int>(std::min(d.rcItem.right-d.rcItem.left,d.rcItem.bottom-d.rcItem.top));
+        g.DrawImage(logo.get(),Rect(d.rcItem.left,d.rcItem.top,side,side));
+    }
+    static void showUpdate(HWND h) {
+        using update::Step;
+        const auto now=update::state();
+        const auto version=update::text(now.release.version);
+        const bool found=now.step==Step::Available,installs=update::packaged();
+        wstring status;
+        if (FAILED(now.error)) status=found?tr(L"The update failed: {0}",update::describe(now.error)):tr(L"Unable to look for a new version: {0}",update::describe(now.error));
+        else switch (now.step) {
+        case Step::Checking: status=tr(L"Looking for a new version…");break;
+        case Step::UpToDate: status=tr(L"This is the latest version.");break;
+        case Step::Available: status=installs?tr(L"A new version is available."):tr(L"A new version can be downloaded from GitHub.");break;
+        case Step::Downloading: status=tr(L"Downloading: {0} %",std::to_wstring(now.percent));break;
+        case Step::Installing: status=tr(L"Installing. Tile in Start closes, then starts again.");break;
+        case Step::Idle: break;
+        }
+        SetDlgItemTextW(h,UPDATE_STATUS,status.c_str());
+        const bool idle=now.step==Step::Idle || now.step==Step::UpToDate || found;
+        const HWND button=GetDlgItem(h,UPDATE_ACTION);
+        SetWindowTextW(button,!found?tr(L"Check for updates"):installs?tr(L"Install version {0}",version).c_str():tr(L"Show version {0}",version).c_str());
+        // A button that is turned off keeps the keyboard and lets none of the keys through.
+        if (!idle && GetFocus()==button) SendMessageW(h,WM_NEXTDLGCTL,0,FALSE);
+        EnableWindow(button,idle);
+    }
+    static void open(HWND h,const wstring& address) {ShellExecuteW(h,L"open",address.c_str(),nullptr,nullptr,SW_SHOWNORMAL);}
+    void updateAction(HWND h) const {
+        const auto now=update::state();
+        if (now.step!=update::Step::Available) {update::check();return;}
+        if (!update::packaged()) {open(h,update::releaseAddress(now.release.version));return;}
+        const auto question=tr(L"Install version {0} of Tile in Start?",update::text(now.release.version))+L"\n\n"+
+            tr(L"It is downloaded from GitHub and checked. Windows then closes Tile in Start, installs the new version and starts it again. Your settings are saved first.");
+        if (MessageBoxW(h,question.c_str(),L"Tile in Start",MB_ICONQUESTION|MB_OKCANCEL|MB_DEFBUTTON2)==IDOK) actions.update();
     }
 
     struct Choice {ColorField* field; unsigned* color;};
@@ -550,6 +618,7 @@ struct StyleEditor {
         CheckDlgButton(h,PLATE_STYLE,copy.replacePlate?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(h,SCROLL_VERTICAL,copy.scrollVertical?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(h,SCROLL_HORIZONTAL,copy.scrollHorizontal?BST_CHECKED:BST_UNCHECKED);
+        CheckDlgButton(h,UPDATE_WEEKLY,copy.updates?BST_CHECKED:BST_UNCHECKED);
     }
     bool valid() const {return tiles.valid && tint.valid && folders.valid;}
     void refresh(HWND h) const {
@@ -584,6 +653,7 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             SendDlgItemMessageW(h,id,EM_SETLIMITTEXT,7,0);
         }
         e->load(h);
+        e->loadAbout(h);
         e->showStart(h);
         SetWindowLongPtrW(h,DWLP_USER,lp);
         e->refresh(h);
@@ -592,6 +662,10 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
     if (!e) return FALSE;
     if (m==WM_NOTIFY && lp) {
         const auto note=reinterpret_cast<const NMHDR*>(lp);
+        if ((note->idFrom==LICENSE_LINK || note->idFrom==SOURCE_LINK) && (note->code==NM_CLICK || note->code==NM_RETURN)) {
+            StyleEditor::open(h,wstring(update::repository)+(note->idFrom==LICENSE_LINK?L"/blob/main/LICENSE":L""));
+            return TRUE;
+        }
         if (note->idFrom!=STYLE_TABS || note->code!=TCN_SELCHANGE) return FALSE;
         e->showTab(TabCtrl_GetCurSel(note->hwndFrom));
         return TRUE;
@@ -605,6 +679,10 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             if (result==ColorField::Capture::Accept) e->actions.preview(a);
         }
         if (result!=ColorField::Capture::Skip) return TRUE;
+    }
+    if (m==WM_DRAWITEM && wp==LOGO && lp) {
+        e->drawLogo(*drawItem(lp));
+        return TRUE;
     }
     if (m==WM_DRAWITEM && lp) {
         const auto choice=e->owner(wp);
@@ -693,6 +771,11 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             a.scrollVertical=IsDlgButtonChecked(h,SCROLL_VERTICAL)==BST_CHECKED;break;
         case SCROLL_HORIZONTAL:
             a.scrollHorizontal=IsDlgButtonChecked(h,SCROLL_HORIZONTAL)==BST_CHECKED;break;
+        case UPDATE_WEEKLY:
+            a.updates=IsDlgButtonChecked(h,UPDATE_WEEKLY)==BST_CHECKED;break;
+        case UPDATE_ACTION:
+            e->updateAction(h);
+            return TRUE;
         case RESET_STYLE: a=defaults;e->load(h);break;
         case SWITCH_START:
             e->active=e->actions.switchStart();
@@ -1058,6 +1141,11 @@ HWND editAppearance(const Appearance& a,bool active,const StyleActions& actions)
     data={a,active,actions};
     return CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(ID_STYLE),nullptr,appearance,(LPARAM)&data);
 }
+void showAbout(HWND settings) {
+    TabCtrl_SetCurSel(GetDlgItem(settings,STYLE_TABS),StyleEditor::about);
+    reinterpret_cast<StyleEditor*>(GetWindowLongPtrW(settings,DWLP_USER))->showTab(StyleEditor::about);
+}
+void showUpdate(HWND settings) {StyleEditor::showUpdate(settings);}
 bool editTile(HWND parent,Tile& t,const Appearance& a,PreviewTile preview,const Picture& contents) {
     Editor data{t,{},a,preview,contents};
     int index=0;

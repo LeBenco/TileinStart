@@ -7,6 +7,7 @@
 1 ICON "assets\\TileinStart.ico"
 // Keeps the program usable on its own. Files in the lang folders take priority.
 ID_FRENCH RCDATA "lang\\fr.po"
+ID_LOGO RCDATA "assets\\TileinStart.png"
 
 ID_EDIT DIALOGEX 0,0,320,249
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_CAPTION | WS_SYSMENU | WS_POPUP
@@ -126,6 +127,17 @@ BEGIN
  LTEXT "Background image blur",-1,174,1006,122,11
  RTEXT "",BLUR_TEXT,296,1006,28,11
  CONTROL "",BLUR_CTL,"msctls_trackbar32", TBS_NOTICKS | TBS_TOOLTIPS | WS_TABSTOP,172,1020,154,12
+
+ // About
+ CONTROL "",LOGO,"STATIC",SS_OWNERDRAW,10,1226,130,107
+ LTEXT "",ABOUT_NAME,148,1225,176,16
+ LTEXT "",ABOUT_COPYRIGHT,148,1242,176,10
+ CONTROL "<a>GNU General Public License, version 3</a>",LICENSE_LINK,"SysLink",WS_TABSTOP,148,1253,176,10
+ CONTROL "<a>Tile in Start on GitHub</a>",SOURCE_LINK,"SysLink",WS_TABSTOP,148,1264,176,10
+ PUSHBUTTON "Check for updates",UPDATE_ACTION,148,1277,176,16
+ // Four lines: Windows may have a long reason for refusing a package.
+ LTEXT "",UPDATE_STATUS,148,1295,176,32,SS_NOPREFIX
+ CONTROL "Look for a new version every week",UPDATE_WEEKLY,"BUTTON",BS_AUTOCHECKBOX | WS_TABSTOP,148,1327,176,10
 
  // Under every tab.
  CONTROL "",STYLE_LINE,"STATIC",SS_ETCHEDHORZ,10,139,314,1
