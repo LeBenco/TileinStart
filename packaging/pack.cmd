@@ -23,6 +23,9 @@ mkdir build\msix\assets
 copy /y packaging\AppxManifest.xml build\msix\AppxManifest.xml >nul || exit /b 3
 copy /y packaging\assets\*.png build\msix\assets\ >nul || exit /b 3
 copy /y out\TileinStart.exe build\msix\TileinStart.exe >nul || exit /b 3
+rem The same file again, which Windows starts at sign-in: see src\signin.cpp.
+mkdir build\msix\signin
+copy /y out\TileinStart.exe build\msix\signin\TileinStart.exe >nul || exit /b 3
 copy /y LICENSE build\msix\LICENSE.txt >nul || exit /b 3
 copy /y external\wil\LICENSE build\msix\WIL-LICENSE.txt >nul || exit /b 3
 copy /y external\wil\ThirdPartyNotices.txt build\msix\WIL-THIRD-PARTY-NOTICES.txt >nul || exit /b 3

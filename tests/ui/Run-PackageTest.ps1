@@ -12,6 +12,8 @@
 # administrator rights, then install the package. The
 # packages are signed with the development certificate, which the machine trusts for the time of
 # the test only. The steps themselves are in package-step.ps1, run on the desktop of the machine.
+# With -SignIn the test then checks what starts at sign-in: it turns Tile in Start on, restarts
+# the machine, which must sign its user in by itself, and expects the application to be there.
 # Results: build\package\<VM>\ (journal.txt, summary.txt).
 [CmdletBinding()]
 param(
@@ -20,6 +22,7 @@ param(
     [string]$Previous,
     [string]$Setup,
     [string]$Certificate,
+    [switch]$SignIn,
     [int]$TimeoutSeconds = 600,
     [string]$CredentialRoot = 'C:\ProgramData\FileSpacerTests'
 )
@@ -83,10 +86,26 @@ foreach ($name in $VM) {
                     }
                     if ($hasSetup) { Write-Output 'The setup program refused to install before the certificate was trusted, then added it.' }
                 }
-                $done = Invoke-OnGuestDesktop -Session $session -Task "TisPackageTest-$id" -Execute 'powershell.exe' `
-                    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$root\package-step.ps1`" -Root `"$root`"" `
-                    -WorkingDirectory $root -DoneFile "$root\summary.txt" -TimeoutSeconds $TimeoutSeconds
-                Copy-Item -FromSession $session -Path "$root\journal.txt", "$root\summary.txt" -Destination $report -ErrorAction SilentlyContinue
+                foreach ($phase in @('Package') + $(if ($SignIn) { 'BeforeSignIn', 'AfterSignIn' })) {
+                    if ($phase -eq 'AfterSignIn') {
+                        Invoke-Command -Session $session -ScriptBlock { if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon').AutoAdminLogon -ne '1') { throw 'This machine does not sign its user in by itself.' } }
+                        Invoke-Command -Session $session -ScriptBlock { Restart-Computer -Force } -ErrorAction SilentlyContinue
+                        Remove-PSSession $session
+                        Start-Sleep -Seconds 20
+                        $session = $null
+                        $until = (Get-Date).AddMinutes(6)
+                        while (!$session) {
+                            try { $session = Open-TestGuest -Name $name -CredentialRoot $CredentialRoot }
+                            catch { if ((Get-Date) -gt $until) { throw } Start-Sleep -Seconds 5 }
+                        }
+                    }
+                    Invoke-Command -Session $session -ArgumentList $root -ScriptBlock { param($root) Remove-Item -LiteralPath "$root\summary.txt" -Force -ErrorAction SilentlyContinue }
+                    $done = Invoke-OnGuestDesktop -Session $session -Task "TisPackageTest-$id" -Execute 'powershell.exe' `
+                        -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$root\package-step.ps1`" -Root `"$root`" -Phase $phase" `
+                        -WorkingDirectory $root -DoneFile "$root\summary.txt" -TimeoutSeconds $TimeoutSeconds
+                    Copy-Item -FromSession $session -Path "$root\journal.txt", "$root\summary.txt" -Destination $report -ErrorAction SilentlyContinue
+                    if (!$done -or (Get-Content -LiteralPath "$report\summary.txt" -TotalCount 1 -Encoding UTF8) -notlike 'PASS*') { break }
+                }
             } finally {
                 # The machine goes back to what it was: no certificate, no file, and, when the
                 # steps did not finish, whatever they left.

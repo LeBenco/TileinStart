@@ -2,8 +2,9 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  IgnorableNamespaces="uap uap5 rescap">
 
   <Identity Name="Benco.TileinStart" Publisher="CN=Benco" Version="1.1.1.0" ProcessorArchitecture="x64" />
 
@@ -34,6 +35,13 @@
           BackgroundColor="transparent"
           Square150x150Logo="assets\Square150x150Logo.png"
           Square44x44Logo="assets\Square44x44Logo.png" />
+      <!-- Off until the application turns it on, with the Start menu. The task has a copy of the
+           program of its own, which tells that it was started at sign-in: see src\signin.cpp. -->
+      <Extensions>
+        <uap5:Extension Category="windows.startupTask" Executable="signin\TileinStart.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="TileinStart" Enabled="false" DisplayName="Tile in Start" />
+        </uap5:Extension>
+      </Extensions>
     </Application>
   </Applications>
 </Package>

@@ -367,6 +367,9 @@ msgstr "Largeur"
 msgid "Height"
 msgstr "Hauteur"
 
+msgid "The menu was changed for this session only. Tile in Start is turned off in the startup apps of Windows. Turn it on there: Settings > Apps > Startup."
+msgstr "Le menu a été changé pour cette session seulement. Tile in Start est désactivé dans les applications de démarrage de Windows. Activez-le là : Paramètres > Applications > Démarrage."
+
 msgid "About"
 msgstr "À propos"
 

@@ -9,12 +9,14 @@
 #include "sidebar_menu.h"
 #include "language.h"
 #include "update.h"
+#include "signin.h"
 #include "crash.h"
 #include <wrl/client.h>
 #include <appmodel.h>
 #include <commctrl.h>
 #include <atomic>
 #include <dwmapi.h>
+#include <shlwapi.h>
 #include <map>
 #include <fstream>
 #include <chrono>
@@ -1994,6 +1996,7 @@ wstring loginCommand() {
 }
 bool startsAtLogin() {
     if (lab) return false;
+    if (update::packaged()) return signin::task()==signin::Task::On;
     wchar_t value[MAX_PATH+1]{};
     DWORD size=sizeof(value);
     return RegGetValueW(HKEY_CURRENT_USER,runKey,runName,RRF_RT_REG_SZ,nullptr,value,&size)==ERROR_SUCCESS &&
@@ -2002,6 +2005,7 @@ bool startsAtLogin() {
 bool configureLogin(bool enable) {
     // Test profiles must never alter the user's sign-in preferences.
     if (lab) return true;
+    if (update::packaged()) return (signin::turn(enable)==signin::Task::On)==enable;
     if (!enable) {
         const auto result=RegDeleteKeyValueW(HKEY_CURRENT_USER,runKey,runName);
         return result==ERROR_SUCCESS || result==ERROR_FILE_NOT_FOUND || result==ERROR_PATH_NOT_FOUND;
@@ -2010,6 +2014,15 @@ bool configureLogin(bool enable) {
     if (command.empty() || command.size()>MAX_PATH) return false;
     const auto bytes=static_cast<DWORD>((command.size()+1)*sizeof(wchar_t));
     return RegSetKeyValueW(HKEY_CURRENT_USER,runKey,runName,REG_SZ,command.c_str(),bytes)==ERROR_SUCCESS;
+}
+// The first packages wrote the Run key, where Windows never saw it. The choice that their user
+// had made goes to the startup task. An entry of the stand-alone program is left alone.
+void adoptLogin() {
+    wchar_t value[MAX_PATH+1]{};
+    DWORD size=sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER,runKey,runName,RRF_RT_REG_SZ,nullptr,value,&size)!=ERROR_SUCCESS || !StrStrIW(value,L"\\WindowsApps\\")) return;
+    signin::turn(true);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER,runKey,runName);
 }
 bool switchStart() {
     const bool registered=configureLogin(!customStart);
@@ -2021,7 +2034,8 @@ bool switchStart() {
         buttonOK=false;
         forgetFrame();
     } else enableStart();
-    if (!registered) MessageBoxW(settings,
+    if (!registered) MessageBoxW(settings,update::packaged() && signin::task()==signin::Task::Refused?
+        tr(L"The menu was changed for this session only. Tile in Start is turned off in the startup apps of Windows. Turn it on there: Settings > Apps > Startup."):
         tr(L"The menu was changed for this session only. Unable to change what starts when you sign in."),
         L"Tile in Start",MB_ICONWARNING);
     return customStart;
@@ -2895,7 +2909,11 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
 }
 int application(HINSTANCE instance, PCWSTR args) {
     const wstring options(args);
-    const bool hidden=options.find(L"--hidden")!=wstring::npos;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return 2;
+    // Restarted after an update, the copy that stands for sign-in follows its options alone.
+    const bool packaged=update::packaged(),about=options.find(L"--about")!=wstring::npos,
+               hidden=options.find(L"--hidden")!=wstring::npos || (packaged && !about && signin::started());
     HANDLE singleton=CreateMutexW(nullptr,FALSE,L"Local\\TileinStart.Menu");
     if (!singleton || GetLastError()==ERROR_ALREADY_EXISTS) {
         if (!hidden) {
@@ -2908,8 +2926,6 @@ int application(HINSTANCE instance, PCWSTR args) {
         }
         return 0;
     }
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return 2;
     PWSTR local=nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&local))) return 3;
     directory=fs::path(local)/L"TileinStart";
@@ -2957,10 +2973,7 @@ int application(HINSTANCE instance, PCWSTR args) {
     readingWanted=CreateEventW(nullptr,FALSE,FALSE,nullptr);
     watchDesktop();
     if (!lab) update::watch(hwnd,updateChanged);
-    // Both options at once: Windows has just updated the program, which was in use. What starts
-    // at sign-in is written again, for its file has moved.
-    const bool about=options.find(L"--about")!=wstring::npos;
-    if (hidden && about) configureLogin(true);
+    if (packaged && !lab) adoptLogin();
     if (hidden || lab || startsAtLogin()) enableStart();
     if (lab && !hidden) showMenu(false);
     else if (!hidden || about) showSettings(about);

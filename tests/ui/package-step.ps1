@@ -4,7 +4,11 @@
 # given, the new package is installed by it, and over a running application when there is a
 # previous package: the setup program closes it. Everything it adds to the
 # machine is removed at the end. Writes journal.txt and, last, summary.txt: PASS or FAIL.
-param([string]$Root)
+#
+# What starts at sign-in takes two runs, with a restart of the machine between them. BeforeSignIn
+# turns Tile in Start on, in the previous package when there is one, and leaves the new package
+# installed. AfterSignIn expects Windows to have started it by itself, turns it off and removes it.
+param([string]$Root, [ValidateSet('Package', 'BeforeSignIn', 'AfterSignIn')] [string]$Phase = 'Package')
 $ErrorActionPreference = 'Stop'
 $journal = Join-Path $Root 'journal.txt'
 function Note([string]$text) { Add-Content -LiteralPath $journal -Value "$((Get-Date).ToString('HH:mm:ss.fff')) $text" -Encoding UTF8 }
@@ -31,6 +35,22 @@ public static class Desktop {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string type, string title);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string type, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr w, System.Text.StringBuilder l, uint flags, uint wait, out IntPtr result);
+    // The settings: the visible dialog that has their tabs (STYLE_TABS in src\menu.h).
+    public static IntPtr Settings() {
+        for (IntPtr found = IntPtr.Zero; (found = FindWindowExW(IntPtr.Zero, found, "#32770", null)) != IntPtr.Zero;)
+            if (IsWindowVisible(found) && GetDlgItem(found, 1051) != IntPtr.Zero) return found;
+        return IntPtr.Zero;
+    }
+    public static string Text(IntPtr dialog, int id) {
+        var text = new System.Text.StringBuilder(300); IntPtr unused;
+        SendMessageTimeoutW(GetDlgItem(dialog, id), 0x000D, (IntPtr)text.Capacity, text, 2, 5000, out unused);
+        return text.ToString();
+    }
+    public static void Press(IntPtr dialog, int id) { PostMessageW(GetDlgItem(dialog, id), 0x00F5, IntPtr.Zero, IntPtr.Zero); }
 }
 '@
 $new = Read-Package (Join-Path $Root 'new.msix')
@@ -77,7 +97,7 @@ function Install([string]$file, [version]$version, [string]$label) {
         $done = Start-Process -FilePath $setup -ArgumentList '--quiet' -Wait -PassThru
         Expect ($done.ExitCode -eq 0) "$label`: the setup program ended with code $($done.ExitCode)"
         Note "$label`: the setup program installed the package"
-    } else { Add-AppxPackage -Path (Join-Path $Root $file) }
+    } else { Add-AppxPackage -Path (Join-Path $Root $file) -ForceApplicationShutdown }
     $found = Installed
     Expect ($found.Count -eq 1 -and [version]$found[0].Version -eq $version) "$label`: Windows has $(@($found | ForEach-Object { $_.PackageFullName }) -join ', ') after the installation of version $version"
     Note "$label`: installed $($found[0].PackageFullName)"
@@ -87,11 +107,59 @@ function Install([string]$file, [version]$version, [string]$label) {
     Note "$label`: Start entry `"$($entry[0].Name)`" $($entry[0].AppID)"
     $entry[0].AppID
 }
+# Opens the settings by the Start entry, whether the application runs or not.
+function Open-Settings([string]$entry, [string]$label) {
+    Start-Process "shell:AppsFolder\$entry"
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (($window = [Desktop]::Settings()) -eq [IntPtr]::Zero) {
+        Expect ($clock.Elapsed.TotalSeconds -lt 120) "$label`: the settings did not open"
+        Start-Sleep -Milliseconds 250
+    }
+    $window
+}
+# What the settings say: the menu in use (ACTIVE_START), then what starts at sign-in (LOGIN_START).
+function Expect-Start([IntPtr]$window, [bool]$on, [string]$label) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 250
+        $said = [Desktop]::Text($window, 1035), [Desktop]::Text($window, 1036)
+        $shown = @($said | Where-Object { ($_ -like '*Tile in Start*') -eq $on }).Count
+    } until ($shown -eq 2 -or $clock.Elapsed.TotalSeconds -ge 15)
+    Expect ($shown -eq 2) "$label`: the settings say `"$($said -join '", "')`""
+    Note "$label`: $($said -join ', ')"
+}
 $profileFolder = Join-Path $env:LOCALAPPDATA 'TileinStart'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $verdict = 'FAIL the test did not start'
 $clean = $false
-try {
+$kept = Join-Path $Root 'machine.json' # What the machine had, from one run to the other.
+if ($Phase -eq 'AfterSignIn') { try {
+    $machine = Get-Content -LiteralPath $kept -Raw -Encoding UTF8 | ConvertFrom-Json
+    $hadProfile = $machine.hadProfile; $before = @($machine.before); $hadRun = $machine.hadRun
+    $clean = $true
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (($window = [Desktop]::FindWindowW('TileinStart.Menu', [NullString]::Value)) -eq [IntPtr]::Zero) {
+        Expect ($clock.Elapsed.TotalSeconds -lt 180) 'sign-in: Windows did not start the application in 180 s'
+        Start-Sleep -Milliseconds 500
+    }
+    $owner = 0; [void][Desktop]::GetWindowThreadProcessId($window, [ref]$owner)
+    $process = Get-Process -Id $owner
+    Expect ($process.Path -like "*\WindowsApps\*_$($new.Version)_*\*") "sign-in: $($process.Path) runs, not version $($new.Version)"
+    Start-Sleep -Seconds 5
+    Expect (![Desktop]::IsWindowVisible($window) -and [Desktop]::Settings() -eq [IntPtr]::Zero) 'sign-in: the application shows itself'
+    Note "sign-in: Windows started $($process.Path) at $($process.StartTime.ToString('HH:mm:ss')), out of sight"
+    $entry = @(Get-StartApps | Where-Object { $_.AppID -like "$((Installed)[0].PackageFamilyName)!*" })[0].AppID
+    $settings = Open-Settings $entry 'after sign-in'
+    Expect-Start $settings $true 'after sign-in'
+    [Desktop]::Press($settings, 1034) # SWITCH_START
+    Expect-Start $settings $false 'turned off'
+    [Desktop]::Press($settings, 2)
+    Expect ($process.WaitForExit(15000)) 'turned off: the application did not leave with its settings'
+    $settings = Open-Settings $entry 'opened again'
+    Expect-Start $settings $false 'opened again'
+    [Desktop]::Press($settings, 2)
+    $verdict = "PASS $($new.Name) $($new.Version): started by Windows at sign-in, out of sight, then turned off"
+} catch { $verdict = "FAIL $($_.Exception.Message)" } } else { try {
     Expect ((Installed).Count -eq 0) 'a package of the application is already installed on this machine: it is left alone'
     Expect ((Running).Count -eq 0) "the application already runs on this machine ($(@(Running | ForEach-Object { "$($_.Path), started $($_.StartTime.ToString('HH:mm:ss'))" }) -join '; '))"
     $clean = $true
@@ -100,7 +168,25 @@ try {
     $hadRun = $null -ne (Get-ItemProperty -LiteralPath $run -Name 'TileinStart' -ErrorAction SilentlyContinue)
     $steps = 'installed, started, closed, removed'
     $previousFile = Join-Path $Root 'previous.msix'
-    if (Test-Path -LiteralPath $previousFile) {
+    if ($Phase -eq 'BeforeSignIn') {
+        [pscustomobject]@{ hadProfile = $hadProfile; before = $before; hadRun = $hadRun } | ConvertTo-Json | Set-Content -LiteralPath $kept -Encoding UTF8
+        $hasPrevious = Test-Path -LiteralPath $previousFile
+        $entry = if ($hasPrevious) { Install 'previous.msix' (Read-Package $previousFile).Version 'previous' } else { Install 'new.msix' $new.Version 'installation' }
+        $settings = Open-Settings $entry 'first start'
+        Expect-Start $settings $false 'first start'
+        [Desktop]::Press($settings, 1034)
+        Expect-Start $settings $true 'turned on'
+        if ($hasPrevious) {
+            # The choice made with the previous version stands after the update.
+            [Desktop]::Press($settings, 2)
+            $entry = Install 'new.msix' $new.Version 'update'
+            $settings = Open-Settings $entry 'updated'
+            Expect-Start $settings $true 'updated'
+        }
+        [Desktop]::Press($settings, 2)
+        Expect ($null -eq (Get-ItemProperty -LiteralPath $run -Name 'TileinStart' -ErrorAction SilentlyContinue)) 'the Run key of Windows has an entry: it is not the startup task that would be tested'
+        $steps = 'turned on, ready for the next sign-in'
+    } elseif (Test-Path -LiteralPath $previousFile) {
         $previous = Read-Package $previousFile
         Expect ($previous.Name -eq $new.Name -and $previous.Version -lt $new.Version) "the previous package is $($previous.Name) $($previous.Version): not an older version of $($new.Name) $($new.Version)"
         $old = Install 'previous.msix' $previous.Version 'previous'
@@ -125,10 +211,12 @@ try {
         if ($bySetup) { $steps = 'installed by the setup program, started, closed, removed' }
         Start-ThenClose $entry $new.Version 'installation'
     }
-    Remove-AppxPackage -Package (Installed)[0].PackageFullName
-    Expect ((Installed).Count -eq 0) 'the package is still there after its removal'
-    Expect ((Running).Count -eq 0) 'the application still runs after the removal of its package'
-    if ($bySetup) {
+    if ($Phase -eq 'Package') {
+        Remove-AppxPackage -Package (Installed)[0].PackageFullName
+        Expect ((Installed).Count -eq 0) 'the package is still there after its removal'
+        Expect ((Running).Count -eq 0) 'the application still runs after the removal of its package'
+    }
+    if ($bySetup -and $Phase -eq 'Package') {
         # As a user runs it on a machine that trusts the certificate: nothing is asked, the
         # package is installed and the application starts.
         $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -144,9 +232,10 @@ try {
     $verdict = "PASS $($new.Name) $($new.Version): $steps"
 } catch {
     $verdict = "FAIL $($_.Exception.Message)"
-} finally {
+} }
+& {
     $ErrorActionPreference = 'Continue'
-    if ($clean) {
+    if ($clean -and !($Phase -eq 'BeforeSignIn' -and $verdict -like 'PASS*')) {
         # Started and installed by this test: ended and removed by it.
         foreach ($left in Running) { if ($left.Path -like '*\WindowsApps\*') { Stop-Process -Id $left.Id -Force } }
         foreach ($one in Installed) { try { Remove-AppxPackage -Package $one.PackageFullName -ErrorAction Stop } catch { Note "cleaning: $($_.Exception.Message)" } }
