@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- A tile can span up to three places each way, in a group and in a folder: **Width** and **Height** in **Customize tile**. A larger tile allows a larger zoom of its icon.
+- The import of the Windows 10 Start menu keeps the size of the tiles and of the folders.
+- A new **About** tab gives the version, the license and the address of the project. It tells whether a newer version is out and installs it. A weekly check, off by default, announces new versions with a notification.
+- Installed as a package, Tile in Start now starts at sign-in: Windows did not see the entry that the previous versions wrote. The choice made with them is kept. Tile in Start also appears among the startup apps of Windows.
+- The Chocolatey package leaves no trusted certificate behind when its installation fails.
+
 ## 1.1.1
 
 - The package installs from Windows 10 version 1809, Windows Server 2019 included. Before version 2004, Windows needs its **Sideload apps** setting turned on.
