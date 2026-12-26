@@ -660,6 +660,11 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         return TRUE;
     }
     if (!e) return FALSE;
+    if (m==WM_DESTROY) {
+        // The settings outlive their window, and GDI+: its picture may not.
+        e->logo.reset();
+        return FALSE;
+    }
     if (m==WM_NOTIFY && lp) {
         const auto note=reinterpret_cast<const NMHDR*>(lp);
         if ((note->idFrom==LICENSE_LINK || note->idFrom==SOURCE_LINK) && (note->code==NM_CLICK || note->code==NM_RETURN)) {
