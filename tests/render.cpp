@@ -1961,12 +1961,12 @@ static void checkMotionPatch(float scale,bool group) {
         t.opacity=100;
         t.color=0x215276+static_cast<unsigned>(i)*0x100000;
     }
-    Bitmap before(w,h,PixelFormat32bppPARGB),after(w,h,PixelFormat32bppPARGB);
+    Bitmap before(w,h,PixelFormat32bppPARGB),after(w,h,PixelFormat32bppPARGB),still(w,h,PixelFormat32bppPARGB);
     Color hoverFill;
     if (!group) {
         hover=pressed;
-        {Graphics g(&before);draw(g);}
-        assert(before.GetPixel(static_cast<int>(96*scale),static_cast<int>(122*scale),&hoverFill)==Ok);
+        {Graphics g(&still);draw(g);}
+        assert(still.GetPixel(static_cast<int>(96*scale),static_cast<int>(122*scale),&hoverFill)==Ok);
         hover={};
     }
     dragging=true;
@@ -2015,6 +2015,21 @@ static void checkMotionPatch(float scale,bool group) {
         assert(light==(hoverFill.GetValue()&0xffffffu) && light!=first.tiles[0].color);
         assert((pixel(340,140)&0xc0c0c0u)==0xc0c0c0u);
         assert(hasText({346,124+pitch-27,pitch-12,20}));
+        // The caption is the same as on the still tile, smoothed the way Windows smooths text.
+        const auto at=[scale](float n) {return static_cast<int>(n*scale);};
+        const RECT place{at(pressed.rect.X),at(pressed.rect.Y),at(pressed.rect.GetRight()),at(pressed.rect.GetBottom())};
+        const int right=at(254),lower=at(12),edge=at(4),line=place.bottom-at(22);
+        Color ground;
+        assert(still.GetPixel(place.left+edge,line,&ground)==Ok);
+        const auto covered=[](int value,int empty) {return static_cast<double>(value-empty)/(255-empty);};
+        bool fringed=false;
+        for (int y=line;y<place.bottom-edge;++y) for (int x=place.left+edge;x<place.right-edge;++x) {
+            Color rest,held;
+            assert(still.GetPixel(x,y,&rest)==Ok && after.GetPixel(x+right,y+lower,&held)==Ok);
+            assert(rest.GetValue()==held.GetValue());
+            if (std::abs(covered(rest.GetR(),ground.GetR())-covered(rest.GetB(),ground.GetB()))>.1) fringed=true;
+        }
+        assert(fringed==(textSmoothing()==TextRenderingHintClearTypeGridFit));
     }
     Bitmap patch(area.right-area.left,area.bottom-area.top,PixelFormat32bppPARGB);
     {
@@ -2153,8 +2168,9 @@ int main(int argc,char**) {
         checkMotionPatch(scale,false);
         checkMotionPatch(scale,true);
     }
-    std::cout << "PASS hover, full group, landing, clear slot and clipped repaint at 100% and 150%\n";
+    std::cout << "PASS hover, full group, landing, clear slot, unchanged caption and clipped repaint at 100% and 150%\n";
     images.clear();
+    releaseCaptionFont();
     GdiplusShutdown(token);
     RoUninitialize();
 }

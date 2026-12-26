@@ -104,6 +104,12 @@ void box(Graphics& g,RectF r,unsigned color,float radius,bool outline) {
     if (outline) { Pen pen(rgb(color),1.6f); g.DrawPath(&pen,&path); }
     else { SolidBrush brush(rgb(color)); g.FillPath(&brush,&path); }
 }
+TextRenderingHint textSmoothing() {
+    BOOL smooth=FALSE;
+    UINT type=0;
+    const bool known=SystemParametersInfoW(SPI_GETFONTSMOOTHING,0,&smooth,0) && SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE,0,&type,0);
+    return known && smooth && type==FE_FONTSMOOTHINGCLEARTYPE?TextRenderingHintClearTypeGridFit:TextRenderingHintAntiAliasGridFit;
+}
 void label(Graphics& g,const wstring& text,RectF r,float size,unsigned color,bool bold,bool center) {
     if (text.empty() || r.Width<=0) return;
     Font font(bold?L"Segoe UI Semibold":L"Segoe UI",size,FontStyleRegular,UnitPixel);
@@ -129,8 +135,13 @@ IconFit fitIcon(int zoom,unsigned width,unsigned height,const Gdiplus::SizeF& ti
     return {static_cast<float>(w),static_cast<float>(h),
             static_cast<int>(100*(1-w)),static_cast<int>(100*(1-h))};
 }
-static void tileCaption(Graphics& g,const wstring& title,float imageBottom,RectF tile,unsigned color) {
-    Font font(L"Segoe UI",12,FontStyleRegular,UnitPixel);
+// GDI+ prepares the letters again for each new font, which costs more than drawing them: the
+// captions share one.
+static std::unique_ptr<Font> captionFont;
+void releaseCaptionFont() {captionFont.reset();}
+static void tileCaption(Graphics& g,const wstring& title,float imageBottom,RectF tile,unsigned color,TilePart part) {
+    if (!captionFont) captionFont=std::make_unique<Font>(L"Segoe UI",12.f,FontStyleRegular,UnitPixel);
+    const auto& font=*captionFont;
     StringFormat format;
     format.SetFormatFlags(StringFormatFlagsLineLimit);
     format.SetTrimming(StringTrimmingEllipsisCharacter);
@@ -141,14 +152,16 @@ static void tileCaption(Graphics& g,const wstring& title,float imageBottom,RectF
     const float band=std::max(23.f,measured.Height+6);
     if (imageBottom>tile.GetBottom()-band) {
         SolidBrush shade(Color(150,0,0,0));
-        g.FillRectangle(&shade,RectF(tile.X,tile.GetBottom()-band,tile.Width,band));
+        if (part!=TilePart::Caption) g.FillRectangle(&shade,RectF(tile.X,tile.GetBottom()-band,tile.Width,band));
         color=0xffffff;
     }
+    if (part==TilePart::Ground) return;
     format.SetLineAlignment(StringAlignmentFar);
     SolidBrush brush(rgb(color));
     g.DrawString(title.c_str(),-1,&font,area,&format,&brush);
 }
-void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed,Span size) {
+void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed,Span size,TilePart part) {
+    const bool ground=part!=TilePart::Caption;
     auto state=g.Save();
     g.SetClip(r,CombineModeIntersect);
     // A packaged app keeps the background it declares, unless the user chose a colour for the
@@ -158,8 +171,8 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
     auto c=rgb(own?plate:t.opacity<0?a.tileColor:t.color);
     int alpha=own?100:t.opacity<0?a.opacity:t.opacity;
     SolidBrush fill(Color((BYTE)(alpha*255/100),c.GetR(),c.GetG(),c.GetB()));
-    g.FillRectangle(&fill,r);
-    if (hot) {SolidBrush light(Color(22,255,255,255));g.FillRectangle(&light,r);}
+    if (ground) g.FillRectangle(&fill,r);
+    if (ground && hot) {SolidBrush light(Color(22,255,255,255));g.FillRectangle(&light,r);}
     unsigned text=(alpha>60 && c.GetR()*299+c.GetG()*587+c.GetB()*114>156000)?0x11151c:0xffffff;
     float w=r.Width,h=r.Height;
     const auto sw=image?image->GetWidth():0,sh=image?image->GetHeight():0;
@@ -167,7 +180,7 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
     const float iw=w*fit.width,ih=h*fit.height;
     const float cx=r.X+w*(.5f+static_cast<float>(std::clamp(t.x,-fit.maxX,fit.maxX))*.005f);
     const float cy=r.Y+h*(.5f+static_cast<float>(std::clamp(t.y,-fit.maxY,fit.maxY))*.005f);
-    if (sw && sh) {
+    if (ground && sw && sh) {
         const auto imageState=g.Save();
         g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
@@ -176,13 +189,13 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
         g.DrawImage(image.get(),RectF(cx-iw/2,cy-ih/2,iw,ih),0.f,0.f,
                     static_cast<float>(sw),static_cast<float>(sh),UnitPixel,&edges);
         g.Restore(imageState);
-    } else {
+    } else if (ground) {
         label(g,t.app.name.substr(0,1),{cx-iw/2,cy-ih/2,iw,ih},iw*.59f,text,true,true);
     }
-    if (showsLabel(a,t)) tileCaption(g,t.title,cy+ih/2,r,text);
-    if (dimmed) { SolidBrush veil(Color(100,0,0,0)); g.FillRectangle(&veil,r); }
+    if (showsLabel(a,t)) tileCaption(g,t.title,cy+ih/2,r,text,part);
+    if (ground && dimmed) { SolidBrush veil(Color(100,0,0,0)); g.FillRectangle(&veil,r); }
     g.Restore(state);
-    if (hot) box(g,r,0xeeeeee,0,true);
+    if (ground && hot) box(g,r,0xeeeeee,0,true);
 }
 
 // The picture is first reduced: a blur hides what the reduction loses, and the work no longer
@@ -1015,7 +1028,7 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         const auto* d=drawing;
         Graphics g(d->hDC);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
-        g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+        g.SetTextRenderingHint(textSmoothing());
         g.Clear(rgb(background));
         float sx=(float)d->rcItem.right,sy=(float)d->rcItem.bottom;
         float scale=std::min(sx,sy)/150.f;

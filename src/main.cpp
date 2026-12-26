@@ -123,6 +123,7 @@ struct Surface {
 };
 std::unique_ptr<Surface> backdrop;
 float cacheOffset=-1,cacheSideways=-1,cacheWidth=0,cacheHeight=0,cacheDpi=0;
+TextRenderingHint cacheText=TextRenderingHintSystemDefault;
 void forgetFrame() {
     if (cached) DeleteObject(cached);
     cached=nullptr;
@@ -770,11 +771,12 @@ Hit at(PointF p) {
     }
     return {};
 }
-void setup(Graphics& g) {
+// ClearType spoils text on a ground that is not opaque: there it stays in shades of grey.
+void setup(Graphics& g,bool opaque=false) {
     g.ScaleTransform(dpi,dpi);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
-    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    g.SetTextRenderingHint(opaque?textSmoothing():TextRenderingHintAntiAliasGridFit);
 }
 
 void drawBackdrop(Graphics& g) {
@@ -845,16 +847,17 @@ void paintTile(Graphics& g,const Tile& t,RectF r,bool hot,Span size={}) {
         drawTile(g,currentStyle(),tilePreview->tile,tilePreview->image,r,hot,false,size);
         return;
     }
-    auto render=[&t,size](Graphics& canvas,RectF rect,bool highlight) {
+    auto render=[&t,size](Graphics& canvas,RectF rect,bool highlight,TilePart part=TilePart::Whole) {
         const auto it=images.find(key(t));
         auto image=it==images.end()?Picture{}:it->second;
         // Without an image, or if its file has become unreadable.
         if (showsContents(t) || (t.folder() && it!=images.end() && !image)) image=folderContents(t);
-        drawTile(canvas,currentStyle(),t,image,rect,highlight,false,size);
+        drawTile(canvas,currentStyle(),t,image,rect,highlight,false,size,part);
     };
     if (!gesture) {render(g,r,hot);return;}
     // Render once per moving/overlapping tile. Keep alpha so a translucent
     // tile can cross a different part of the wallpaper without a baked halo.
+    // The caption is written on the menu itself, or it would lose ClearType during a move.
     // The hover stroke extends beyond the tile. Leave room for it and
     // keep the normal sprite distinct for the settling animation.
     const float pad=hot?2.f:0.f;
@@ -867,9 +870,10 @@ void paintTile(Graphics& g,const Tile& t,RectF r,bool hot,Span size={}) {
         Graphics canvas(image.get());
         canvas.Clear(Color(0,0,0,0));
         setup(canvas);
-        render(canvas,{pad,pad,r.Width,r.Height},hot);
+        render(canvas,{pad,pad,r.Width,r.Height},hot,TilePart::Ground);
         sprite=std::move(image);
     }
+    auto caption=r;
     r.Offset(-pad,-pad);
     const auto state=g.Save();
     g.SetInterpolationMode(InterpolationModeNearestNeighbor);
@@ -880,6 +884,9 @@ void paintTile(Graphics& g,const Tile& t,RectF r,bool hot,Span size={}) {
     r.Height=static_cast<float>(h)/dpi;
     g.DrawImage(sprite.get(),r,0.f,0.f,static_cast<float>(w),static_cast<float>(h),UnitPixel);
     g.Restore(state);
+    caption.X=r.X+pad;
+    caption.Y=r.Y+pad;
+    render(g,caption,false,TilePart::Caption);
 }
 
 // The open folder floats above the grid, which stays visible through it.
@@ -1492,7 +1499,7 @@ void drawSearch(Graphics& g) {
 }
 
 void draw(Graphics& g,bool hasBackdrop=false) {
-    setup(g);
+    setup(g,true);
     if (!hasBackdrop) drawBackdrop(g);
     if (finder) {drawSearch(g);return;}
     RectF dirty;
@@ -1639,7 +1646,8 @@ void draw(Graphics& g,bool hasBackdrop=false) {
 void paintRegion(HDC dc,const RECT& client,const RECT& area) {
     const auto x=area.left,y=area.top,w=area.right-x,h=area.bottom-y;
     if (w<=0 || h<=0) return;
-    if (cacheOffset!=offset || cacheSideways!=sideways || cacheWidth!=width || cacheHeight!=height || cacheDpi!=dpi) forgetFrame();
+    const auto text=textSmoothing();
+    if (cacheOffset!=offset || cacheSideways!=sideways || cacheWidth!=width || cacheHeight!=height || cacheDpi!=dpi || cacheText!=text) forgetFrame();
     const bool neutral=hover.kind==Nothing && focus.kind==Nothing && !gesture && !editing && !finder && !drawer && !folderView;
     const bool reuse=neutral && cached;
     Surface frame(dc,w,h,reuse?std::exchange(cached,nullptr):nullptr);
@@ -1663,7 +1671,7 @@ void paintRegion(HDC dc,const RECT& client,const RECT& area) {
     BitBlt(dc,x,y,w,h,frame.dc,reuse?x:0,reuse?y:0,SRCCOPY);
     if (reuse || (neutral && EqualRect(&area,&client))) {
         cached=frame.release();
-        cacheOffset=offset; cacheSideways=sideways; cacheWidth=width; cacheHeight=height; cacheDpi=dpi;
+        cacheOffset=offset; cacheSideways=sideways; cacheWidth=width; cacheHeight=height; cacheDpi=dpi; cacheText=text;
     }
 }
 void paint() {
@@ -3005,7 +3013,7 @@ int application(HINSTANCE instance, PCWSTR args) {
     sharp.reset();wallpaper.reset();nextWallpaper.reset();
     CloseHandle(cancel);
     CloseHandle(readingWanted);
-    images.clear();decoded.clear();miniatures.clear();forgetFrame();
+    images.clear();decoded.clear();miniatures.clear();forgetFrame();releaseCaptionFont();
     GdiplusShutdown(token);
     trace(L"exit");
     RoUninitialize();

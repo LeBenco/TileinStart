@@ -7,6 +7,8 @@ using Gdiplus::RectF;
 using Gdiplus::Color;
 constexpr unsigned background=0x141923, panel=0x202935, ink=0xf5f7fb, dim=0xa7b6c8, accent=0x75e3ca;
 void box(Graphics&, RectF, unsigned rgb, float radius=8, bool outline=false);
+// How to smooth text on an opaque ground: ClearType when Windows uses it, shades of grey otherwise.
+Gdiplus::TextRenderingHint textSmoothing();
 void label(Graphics&,const wstring&,RectF,float,unsigned rgb=ink,bool bold=false,bool center=false);
 bool parseColor(const wstring&,unsigned&);
 // At 100% the longest side of the icon spans a tile of one place. A lower zoom leaves a
@@ -39,7 +41,10 @@ inline bool replacesPlate(const Appearance& style,const Tile& tile) {
     return tile.replacePlate==UseGlobal?style.replacePlate:tile.replacePlate!=0;
 }
 // The last argument gives the places that the rectangle spans.
-void drawTile(Graphics&,const Appearance&,const Tile&,const Picture&,RectF,bool hot=false,bool dimmed=false,Span size={});
+// A tile, everything but the text of its caption, or that text alone.
+enum class TilePart : std::uint8_t { Whole, Ground, Caption };
+void drawTile(Graphics&,const Appearance&,const Tile&,const Picture&,RectF,bool hot=false,bool dimmed=false,Span size={},TilePart part=TilePart::Whole);
+void releaseCaptionFont(); // Before GDI+ stops.
 // A blurred copy of a picture, to stand behind the menu: level 1 to 100. It is smaller than the
 // picture, the more so the stronger the blur, and is meant to be stretched when it is drawn.
 // Level 0 gives the picture itself.
