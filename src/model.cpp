@@ -177,14 +177,23 @@ vector<const StartTile*> readingOrder(const vector<StartTile>& tiles) {
     });
     return order;
 }
-// Adds one Windows tile at the end of the group, or a folder with the tiles it holds. A folder
-// left with a single tile is that tile. False when nothing new was added.
+// Windows counts in cells, and a place of this menu is two cells each way: a medium tile takes
+// one place, a wide one two places across, a large one two each way. A small tile, of one
+// cell, takes one place too.
+void resize(Tile& tile,const StartTile& source) {
+    tile.width=std::clamp(source.width/2,1,largestSpan);
+    tile.height=std::clamp(source.height/2,1,largestSpan);
+}
+// Adds one Windows tile at the end of the group, or a folder with the tiles it holds. Each
+// keeps the size it has in Windows. A folder left with a single tile is that tile. False when
+// nothing new was added.
 bool adoptTile(Layout& layout,size_t group,const StartTile& source,int across) {
     auto& tiles=layout.groups.at(group).tiles;
     const size_t at=tiles.size();
     if (source.tiles.empty()) {
         if (!layout.add(group,source.app)) return false;
         layout.previous.insert(source.app.id);
+        resize(tiles.back(),source);
         return true;
     }
     // In an open folder the rows are as long as in the menu. A Windows row that stops early
@@ -194,15 +203,19 @@ bool adoptTile(Layout& layout,size_t group,const StartTile& source,int across) {
     for (const auto* child:readingOrder(source.tiles)) {
         if (!child->tiles.empty() || !layout.add(group,child->app)) continue;
         layout.previous.insert(child->app.id);
+        resize(tiles.back(),*child);
+        const int wide=spanOf(tiles.back(),across).across;
         const bool starts=!early.empty() && child->row!=row && filled<across;
-        if (starts || filled>=across) filled=0;
+        if (starts || filled+wide>across) filled=0;
         early.push_back(starts);
         row=child->row;
-        ++filled;
+        filled+=wide;
         if (tiles.size()>at+1) layout.merge(group,at+1,group,at);
     }
     if (tiles.size()==at) return false;
     auto& folder=tiles[at];
+    // What stands for the folder has the size of the folder in Windows.
+    resize(folder,source);
     if (folder.folder()) {
         folder.title=source.name;
         for (size_t i=0;i<folder.children.size();++i) folder.children[i].newRow=early[i];
@@ -222,20 +235,25 @@ void Layout::adopt(const vector<StartGroup>& list) {
         groups.back().column=source.column;
         const size_t group=groups.size()-1;
         const auto order=readingOrder(source.tiles);
-        // The places can be kept when the group holds medium tiles only, each on its own even
-        // cells and inside a row of this menu. Otherwise the tiles follow each other.
+        // The places can be kept when every tile of the group stands on whole places of this
+        // menu, even cells each way, and inside one of its rows. Otherwise, with a small tile
+        // or a group wider than the rows here, the tiles follow each other.
         bool exact=true;
+        std::set<int> reached; // The rows of places that a tile reaches.
         for (size_t i=0;i<order.size() && exact;++i) {
             const auto& tile=*order[i];
-            exact=tile.width==2 && tile.height==2 && tile.row>=0 && tile.column>=0 && tile.row%2==0 && tile.column%2==0 &&
-                  tile.column/2<across && (!i || tile.row!=order[i-1]->row || tile.column!=order[i-1]->column);
+            exact=tile.width>=2 && tile.height>=2 && tile.width%2==0 && tile.height%2==0 &&
+                  tile.width/2<=largestSpan && tile.height/2<=largestSpan &&
+                  tile.row>=0 && tile.column>=0 && tile.row%2==0 && tile.column%2==0 &&
+                  tile.column/2+tile.width/2<=across && (!i || tile.row!=order[i-1]->row || tile.column!=order[i-1]->column);
+            for (int row=0;row<tile.height/2;++row) reached.insert(tile.row/2+row);
         }
-        int row=-1,line=-1,next=0;
+        int next=0;
         for (const auto* tile:order) {
             const size_t at=groups[group].tiles.size();
             if (!adoptTile(*this,group,*tile,across) || !exact) continue;
-            // Rows without a tile take no room in this menu.
-            if (tile->row!=row) {row=tile->row;++line;}
+            // Rows that no tile reaches take no room in this menu.
+            const int line=static_cast<int>(std::distance(reached.begin(),reached.find(tile->row/2)));
             const int place=line*across+tile->column/2;
             groups[group].tiles[at].skip=place-next;
             next=place+1;
@@ -336,6 +354,8 @@ static JsonObject tileJson(const Tile& t) {
     num(o,L"labels",t.labels); num(o,L"color",t.color); num(o,L"opacity",t.opacity); num(o,L"trim",t.trim);
     if (t.replacePlate!=UseGlobal) num(o,L"replacePlate",t.replacePlate);
     num(o,L"scale",t.scale); num(o,L"x",t.x); num(o,L"y",t.y);
+    if (t.width!=1) num(o,L"width",t.width);
+    if (t.height!=1) num(o,L"height",t.height);
     if (t.newRow) o.SetNamedValue(L"newRow",JsonValue::CreateBooleanValue(true));
     if (t.skip>0) num(o,L"skip",t.skip);
     if (t.folder()) {
@@ -375,6 +395,8 @@ static Tile readTile(const JsonObject& o) {
     if (o.HasKey(L"folderColor")) t.folderColor=number(L"folderColor",0,0xffffff);
     if (o.HasKey(L"folderOpacity")) t.folderOpacity=number(L"folderOpacity",-1,100);
     t.scale=number(L"scale",0,300); t.x=number(L"x",-100,100); t.y=number(L"y",-100,100);
+    if (o.HasKey(L"width")) t.width=number(L"width",1,largestSpan);
+    if (o.HasKey(L"height")) t.height=number(L"height",1,largestSpan);
     return t;
 }
 // Inconsistent sections are ignored. The tiles of the folder are kept.

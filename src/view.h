@@ -9,19 +9,23 @@ constexpr unsigned background=0x141923, panel=0x202935, ink=0xf5f7fb, dim=0xa7b6
 void box(Graphics&, RectF, unsigned rgb, float radius=8, bool outline=false);
 void label(Graphics&,const wstring&,RectF,float,unsigned rgb=ink,bool bold=false,bool center=false);
 bool parseColor(const wstring&,unsigned&);
-// At 100% the longest side of the icon spans the whole square tile. A lower zoom leaves a
-// margin. The icon never extends past the tile.
+// At 100% the longest side of the icon spans a tile of one place. A lower zoom leaves a
+// margin. A tile of several places may zoom further, until the icon spans its smaller side:
+// the icon never extends past the tile.
 constexpr int iconPercent=100, maxZoom=10000/iconPercent;
 // The miniatures of a folder span more of the tile than a single icon.
 constexpr int contentsPercent=72;
 inline bool showsContents(const Tile& tile) {return tile.folder() && tile.image.empty();}
-inline int zoomLimit(const Tile& tile) {return showsContents(tile)?10000/contentsPercent:maxZoom;}
+// The highest zoom of a tile of one place.
+inline int singleZoom(const Tile& tile) {return showsContents(tile)?10000/contentsPercent:maxZoom;}
+inline int zoomLimit(const Tile& tile) {return zoomLimit(tile,singleZoom(tile));}
 int iconZoom(const Appearance&,const Tile&);
 struct IconFit {
     float width,height; // fractions of the tile
     int maxX,maxY;      // offsets in half-percent steps
 };
-IconFit fitIcon(int zoom,unsigned width,unsigned height);
+// The tile is given by its size on screen and the places it spans. One place by default.
+IconFit fitIcon(int zoom,unsigned width,unsigned height,const Gdiplus::SizeF& tile={1,1},Span size={});
 inline bool showsLabel(const Appearance& style,const Tile& tile) {
     const auto mode=tile.labels==UseGlobal?style.labels:tile.labels;
     return mode==Always && !tile.title.empty();
@@ -34,7 +38,8 @@ inline bool iconTrim(const Appearance& style,const Tile& tile) {
 inline bool replacesPlate(const Appearance& style,const Tile& tile) {
     return tile.replacePlate==UseGlobal?style.replacePlate:tile.replacePlate!=0;
 }
-void drawTile(Graphics&,const Appearance&,const Tile&,const Picture&,RectF,bool hot=false,bool dimmed=false);
+// The last argument gives the places that the rectangle spans.
+void drawTile(Graphics&,const Appearance&,const Tile&,const Picture&,RectF,bool hot=false,bool dimmed=false,Span size={});
 // A blurred copy of a picture, to stand behind the menu: level 1 to 100. It is smaller than the
 // picture, the more so the stronger the blur, and is meant to be stretched when it is drawn.
 // Level 0 gives the picture itself.

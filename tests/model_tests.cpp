@@ -309,6 +309,93 @@ int main() {
         std::cout << "PASS empty places: storage, removal, insertion, folders and departure\n";
     }
     {
+        // A tile spans one to three places each way. Its zoom counts one place: a tile of one
+        // place may zoom up to "single", here 100, and a larger one that many times its smaller side.
+        Tile sized{{L"s",L"s",{}},L"s",{}};
+        assert(sized.width==1 && sized.height==1 && zoomLimit(sized,100)==100);
+        for (int width=1;width<=largestSpan;++width) for (int height=1;height<=largestSpan;++height) {
+            resize(sized,{width,height},100);
+            assert(sized.width==width && sized.height==height);
+            assert(zoomLimit(sized,100)==100*std::min(width,height));
+            // The limit itself is kept, as is what lies under it. One more comes down to it.
+            const int limit=100*std::min(width,height);
+            for (const int zoom:{20,limit-1,limit,limit+1,300}) {
+                Tile tile=sized;
+                tile.scale=zoom;
+                resize(tile,{width,height},100);
+                assert(tile.scale==std::min(zoom,limit));
+            }
+        }
+        // A size outside the range comes back to its nearest end.
+        resize(sized,{0,largestSpan+1},100);
+        assert(sized.width==1 && sized.height==largestSpan);
+        resize(sized,{9,-2},100);
+        assert(sized.width==largestSpan && sized.height==1);
+        // A tile that gets smaller brings its zoom down to what its new size allows, and only then.
+        resize(sized,{3,3},100);
+        sized.scale=300;
+        resize(sized,{3,2},100);
+        assert(sized.scale==200);
+        resize(sized,{2,3},100); // The smaller side has not changed.
+        assert(sized.scale==200);
+        resize(sized,{2,2},100);
+        assert(sized.scale==200);
+        resize(sized,{3,1},100);
+        assert(sized.scale==100);
+        // Getting larger again gives the zoom nothing back.
+        resize(sized,{3,3},100);
+        assert(sized.scale==100);
+        sized.scale=150;
+        resize(sized,{2,3},100);
+        assert(sized.scale==150);
+        resize(sized,{1,3},100);
+        assert(sized.scale==100);
+        // Zero follows the general zoom, which a tile of one place allows: it stays.
+        sized.scale=0;
+        resize(sized,{3,3},100);
+        resize(sized,{1,1},100);
+        assert(sized.scale==0);
+        // A folder that shows its contents has another limit for one place: the same rule holds.
+        resize(sized,{2,2},138);
+        assert(zoomLimit(sized,138)==276);
+        sized.scale=276;
+        resize(sized,{2,3},138);
+        assert(sized.scale==276);
+        sized.scale=277;
+        resize(sized,{2,2},138);
+        assert(sized.scale==276);
+        resize(sized,{1,2},138);
+        assert(sized.scale==138);
+        // A group no wider than the tile shows it as wide as itself.
+        resize(sized,{3,2},100);
+        assert(spanOf(sized,5).across==3 && spanOf(sized,3).across==3 && spanOf(sized,2).across==2 && spanOf(sized,2).down==2);
+
+        // The size is stored when it is not one place, and a file that asks for more gets the most.
+        Layout sizes;
+        sizes.groups.push_back({L"G",{Tile{{L"a",L"a",{}},L"a",{}},Tile{{L"b",L"b",{}},L"b",{}}}});
+        sizes.groups[0].tiles[0].width=3;
+        sizes.groups[0].tiles[0].height=2;
+        sizes.groups[0].tiles[0].scale=200;
+        const auto file=fs::temp_directory_path()/(L"tis-size-"+std::to_wstring(GetCurrentProcessId())+L".json");
+        sizes.save(file);
+        auto text=readText(file);
+        assert(text.find(L"\"width\":3")!=wstring::npos && text.find(L"\"height\":2")!=wstring::npos);
+        assert(text.find(L"\"width\":1")==wstring::npos && text.find(L"\"height\":1")==wstring::npos);
+        auto back=Layout::load(file);
+        assert(back.groups[0].tiles[0].width==3 && back.groups[0].tiles[0].height==2 && back.groups[0].tiles[0].scale==200);
+        assert(back.groups[0].tiles[1].width==1 && back.groups[0].tiles[1].height==1);
+        text.replace(text.find(L"\"width\":3"),9,L"\"width\":7");
+        text.replace(text.find(L"\"height\":2"),10,L"\"height\":0");
+        {
+            std::ofstream rewritten(file,std::ios::binary);
+            for (const wchar_t c:text) rewritten.put(static_cast<char>(c));
+        }
+        back=Layout::load(file);
+        fs::remove(file);
+        assert(back.groups[0].tiles[0].width==largestSpan && back.groups[0].tiles[0].height==1);
+        std::cout << "PASS tile sizes: range, zoom limit at its boundaries, zoom brought down with the size, storage\n";
+    }
+    {
         // Windows 10 groups, in Windows cells: a medium tile is 2 by 2 and a row of this menu holds three.
         const auto tile=[](const wchar_t* id,int column,int row,int width=2,int height=2) {
             StartTile t;
@@ -325,7 +412,7 @@ int main() {
         folder.tiles={tile(L"f4",0,2),tile(L"f1",0,0),tile(L"f2",2,0),tile(L"f3",4,0),tile(L"f5",2,2),tile(L"f6",0,4)};
         // Windows row 2 is empty: it takes no room here.
         StartGroup office{L"Office",{tile(L"o2",4,0),folder,tile(L"o1",0,0),tile(L"o3",4,4)}};
-        // A wide tile: the order only.
+        // A wide tile takes two places across and keeps its place, as do the tiles around it.
         StartGroup mixed{L"Mixed",{tile(L"x2",4,0),tile(L"x1",0,0,4,2),tile(L"x3",0,2)}};
         // A folder whose tiles are all here already brings nothing. One left with a single tile is that tile.
         StartTile lone,gone;
@@ -346,7 +433,8 @@ int main() {
         assert(desk[1].title==L"Desktop" && desk[1].app.id.rfind(L"folder:",0)==0 && ids(desk[1].children)==L"f1+0 f2+0 f3+0 f4+0 f5+0 f6+0 ");
         // In the folder, the second Windows row stops after two tiles: the last tile starts a row.
         for (size_t i=0;i<6;++i) assert(desk[1].children[i].newRow==(i==5));
-        assert(ids(w.groups[2].tiles)==L"x1+0 x2+0 x3+0 ");
+        assert(ids(w.groups[2].tiles)==L"x1+0 x2+1 x3+0 ");
+        assert(w.groups[2].tiles[0].width==2 && w.groups[2].tiles[0].height==1 && w.groups[2].tiles[1].width==1 && w.groups[2].tiles[2].height==1);
         assert(ids(w.groups[3].tiles)==L"s1+0 s2+1 " && !w.groups[3].tiles[0].folder());
         assert(ids(w.groups[4].tiles)==L"w1+0 w2+0 ");
         for (auto id:{L"m6",L"f6",L"o3",L"x3",L"s1",L"w2"}) assert(w.previous.count(id) && w.find(id));
@@ -365,7 +453,44 @@ int main() {
         const auto again=Layout::load(names);
         fs::remove(names);
         assert(again.groups.size()==4 && again.groups[3].name==L"Games 2" && again.groups[3].tiles[0].app.id==L"n4");
-        std::cout << "PASS Windows 10 import: folders, order, places, sizes that keep the order only, group names\n";
+        // The sizes of Windows: a large tile takes two places each way, and the tiles beside and
+        // under it keep their places. Windows row 3 of places is reached by no tile: no room.
+        const auto sizes=[](const vector<Tile>& tiles) {wstring s; for (const auto& t:tiles) s+=std::to_wstring(t.width)+L"x"+std::to_wstring(t.height)+L" "; return s;};
+        // Where the menu shows them, counted from the empty places as reorder.h does for tiles that fit.
+        const auto shown=[](const vector<Tile>& tiles) {
+            wstring s; int next=0;
+            for (const auto& t:tiles) {s+=t.app.id+L"@"+std::to_wstring(next+t.skip)+L" "; next+=t.skip+1;}
+            return s;
+        };
+        Layout large;
+        large.adopt({StartGroup{L"Big",{tile(L"b",4,2),tile(L"L",0,0,4,4),tile(L"a",4,0),tile(L"c",0,4),tile(L"d",2,8,4,2)}}});
+        assert(ids(large.groups[0].tiles)==L"L+0 a+1 b+2 c+0 d+3 " && sizes(large.groups[0].tiles)==L"2x2 1x1 1x1 1x1 2x1 ");
+        assert(shown(large.groups[0].tiles)==L"L@0 a@2 b@5 c@6 d@10 ");
+        // A small tile stands on half a place: the tiles follow each other, each with its size.
+        Layout little;
+        little.adopt({StartGroup{L"Small",{tile(L"w",2,0,4,2),tile(L"s",0,0,1,1),tile(L"t",1,0,1,1),tile(L"g",0,2,4,4)}}});
+        assert(ids(little.groups[0].tiles)==L"s+0 t+0 w+0 g+0 " && sizes(little.groups[0].tiles)==L"1x1 1x1 2x1 2x2 ");
+        // A tile too wide for the rows of this menu: the order only, and no wider than a row.
+        Layout narrow;
+        narrow.adopt({StartGroup{L"Wide",{tile(L"p",0,0),tile(L"q",4,0,4,2)}}});
+        assert(ids(narrow.groups[0].tiles)==L"p+0 q+0 " && sizes(narrow.groups[0].tiles)==L"1x1 2x1 ");
+        // A folder has the size of its tile in Windows, and its tiles keep theirs inside it.
+        StartTile sized;
+        sized.name=L"Tools"; sized.column=0; sized.row=0; sized.width=4; sized.height=4;
+        sized.tiles={tile(L"k2",4,0),tile(L"k1",0,0,4,2),tile(L"k3",0,2,4,4),tile(L"k4",4,2)};
+        Layout tools;
+        tools.adopt({StartGroup{L"Kit",{sized,tile(L"k5",4,0)}}});
+        const auto& kit=tools.groups[0].tiles;
+        assert(kit.size()==2 && kit[0].folder() && kit[0].width==2 && kit[0].height==2 && ids(kit)==kit[0].app.id+L"+0 k5+1 ");
+        assert(ids(kit[0].children)==L"k1+0 k2+0 k3+0 k4+0 " && sizes(kit[0].children)==L"2x1 1x1 2x2 1x1 ");
+        for (const auto& child:kit[0].children) assert(!child.newRow);
+        // The sizes are read again from the saved file.
+        const auto sizesFile=fs::temp_directory_path()/(L"tis-test-sizes-"+std::to_wstring(GetCurrentProcessId())+L".json");
+        tools.save(sizesFile);
+        const auto reread=Layout::load(sizesFile);
+        fs::remove(sizesFile);
+        assert(sizes(reread.groups[0].tiles)==L"2x2 1x1 " && sizes(reread.groups[0].tiles[0].children)==L"2x1 1x1 2x2 1x1 ");
+        std::cout << "PASS Windows 10 import: folders, order, places, sizes of the tiles, group names\n";
     }
     RoUninitialize();
     std::cout << "PASS import, identities, removal, persistence, re-pin, groups, appearance, partial Shell sync\n";

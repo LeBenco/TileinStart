@@ -980,6 +980,243 @@ static void checkRowAlignment() {
     std::cout << "PASS shared rows between columns, short vertical moves and uncut neighbours\n";
 }
 
+// A tile of a group of the menu may span several places, in a rectangle from its own.
+static void checkTileSizes() {
+    using namespace tis;
+    using namespace tis::reorder;
+    const auto tile=[](PCWSTR id,int wide=1,int tall=1,int gap=0) {
+        Tile t{{id,id,{}},id,{}};
+        t.width=wide;t.height=tall;t.skip=gap;
+        return t;
+    };
+    // Every tile within the width of its group, none on another, and what is stored is what is shown.
+    const auto sound=[](const vector<Tile>& tiles,int across) {
+        const auto at=places(tiles,across);
+        for (size_t i=0;i<at.size();++i) {
+            const auto size=spanOf(tiles[i],across);
+            if (at[i]%across+size.across>across || (i && at[i]<=at[i-1])) return false;
+            for (size_t j=0;j<i;++j) if (overlap(at[i],size,at[j],spanOf(tiles[j],across),across)) return false;
+        }
+        auto seated=tiles;
+        seat(seated,at);
+        return places(seated,across)==at;
+    };
+    // A wide tile that the end of the row cannot hold starts the next row.
+    vector<Tile> group{tile(L"a"),tile(L"b"),tile(L"w",2,1)};
+    assert((places(group,3)==vector<int>{0,1,3}) && sound(group,3));
+    // The tiles that follow a tall one go beside it, then under the row it started on.
+    group={tile(L"t",1,2),tile(L"a"),tile(L"b"),tile(L"c"),tile(L"d")};
+    assert((places(group,3)==vector<int>{0,1,2,4,5}) && sound(group,3));
+    group={tile(L"B",2,2),tile(L"a"),tile(L"b"),tile(L"c")};
+    assert((places(group,3)==vector<int>{0,2,5,6}) && sound(group,3));
+    // The largest tile takes three rows of a group three wide.
+    group={tile(L"B",3,3),tile(L"a")};
+    assert((places(group,3)==vector<int>{0,9}) && sound(group,3));
+    // No wider than its group.
+    group={tile(L"B",3,1),tile(L"a")};
+    assert((places(group,2)==vector<int>{0,2}) && sound(group,2));
+    // Empty places count from the tile before. A row that a tall tile reaches is not empty and
+    // keeps its room; a row that nothing reaches takes none.
+    group={tile(L"t",1,3),tile(L"a",1,1,4)};
+    assert((places(group,3)==vector<int>{0,5}) && sound(group,3));
+    group={tile(L"a"),tile(L"b",1,1,7)};
+    assert((places(group,3)==vector<int>{0,5}) && sound(group,3));
+    group={tile(L"t",1,2),tile(L"a",1,1,9)};
+    assert((places(group,3)==vector<int>{0,7}) && sound(group,3));
+
+    // On the board: the rectangle of a tile covers its places and the gaps between them, and its
+    // group is as wide and as tall as its tiles reach.
+    const int n=4;
+    Layout data;
+    data.groups={{L"G",{tile(L"B",2,2),tile(L"a"),tile(L"b")}}};
+    const auto board=[&] {return Board(data.groups,n,1920,1040);};
+    {
+        const auto b=board();
+        const auto big=b.tile(0,0),first=b.tile(0,1),second=b.tile(0,2);
+        assert(big.Width==2*b.step-4 && big.Height==2*b.step-4 && first.Width==b.step-4 && first.Height==b.step-4);
+        assert(first.X==big.X+2*b.step && first.Y==big.Y && second.X==big.X+3*b.step);
+        assert(b.blocks[0].bounds.Width==4*b.step-4 && Board::rows(b.blocks[0])==2);
+        assert(!big.IntersectsWith(first) && !big.IntersectsWith(second) && !first.IntersectsWith(second));
+    }
+    // The middle of a place of the group.
+    const auto point=[&](int place) {
+        const auto b=board();
+        const auto& r=b.blocks[0].bounds;
+        return PointF{r.X+(static_cast<float>(place%n)+.5f)*b.step,r.Y+56+(static_cast<float>(place/n)+.5f)*b.step};
+    };
+    const auto shown=[&] {
+        wstring text;
+        const auto at=places(data.groups[0].tiles,n);
+        for (size_t i=0;i<at.size();++i) text+=data.groups[0].tiles[i].app.id+std::to_wstring(at[i])+L" ";
+        return text;
+    };
+    const auto drop=[&](int i,int place) {
+        const auto b=board();
+        return b.project(data,0,i,b.target(point(place),false,0,i));
+    };
+    assert(shown()==L"B0 a2 b3 ");
+    // A tile of one place under the large one: the place is free, nothing else moves.
+    auto target=board().target(point(6),false,0,1);
+    assert(target.vacant && target.slot==6);
+    checkProjection(drop(1,6));
+    assert(shown()==L"B0 b3 a6 ");
+    // The large tile is aimed by its top left place. On places that are all free it lands there
+    // and nothing else moves; the rows it leaves stay, for other tiles still reach them.
+    target=board().target(point(8),false,0,0);
+    assert(target.vacant && target.slot==8);
+    checkProjection(drop(0,8));
+    assert(shown()==L"b3 a6 B8 ");
+    // One of the places it would cover is taken: it is not a free landing.
+    target=board().target(point(5),false,0,2);
+    assert(!target.vacant);
+    // Too near the right edge to fit, it is aimed one place to the left.
+    target=board().target(point(15),false,0,2);
+    assert(target.vacant && target.slot==14);
+    // On its own place nothing changes.
+    checkProjection(!drop(2,8));
+    assert(shown()==L"b3 a6 B8 ");
+    // Whatever tile is dropped on whatever place, the group stays sound and loses no tile.
+    const vector<Tile> mixed{tile(L"B",2,2),tile(L"a"),tile(L"t",1,3),tile(L"w",3,1),tile(L"b"),tile(L"c",2,1),tile(L"d",1,1,3)};
+    assert(sound(mixed,n));
+    for (int i=0;i<static_cast<int>(mixed.size());++i) for (int place=0;place<9*n;++place) {
+        data.groups={{L"G",mixed}};
+        const auto b=board();
+        b.project(data,0,i,b.target(point(place),false,0,i));
+        size_t count=0;
+        for (const auto& g:data.groups) {
+            assert(sound(g.tiles,n));
+            count+=g.tiles.size();
+        }
+        assert(count==mixed.size());
+    }
+
+    // In a folder the tiles follow one another, with no empty place by choice: a tile takes the
+    // next place where it fits. The rows count the tiles that start on them.
+    const auto inFolder=[](const vector<Tile>& tiles,int across) {
+        const auto at=flow(tiles,across);
+        for (size_t i=0;i<at.size();++i) {
+            const auto size=spanOf(tiles[i],across);
+            if (at[i]%across+size.across>across || (i && at[i]<=at[i-1])) return false;
+            for (size_t j=0;j<i;++j) if (overlap(at[i],size,at[j],spanOf(tiles[j],across),across)) return false;
+        }
+        // Taken apart by rows and put together again, the tiles stand where they stood.
+        return flow(join(split(tiles,across),across),across)==at;
+    };
+    vector<Tile> inside{tile(L"t",1,2),tile(L"a"),tile(L"b"),tile(L"c"),tile(L"d")};
+    assert((flow(inside,3)==vector<int>{0,1,2,4,5}) && (wrap(inside,3)==vector<int>{3,2}) && inFolder(inside,3));
+    // A wide tile that the end of the row cannot hold starts the next row by itself.
+    inside={tile(L"a"),tile(L"b"),tile(L"w",2,1),tile(L"c")};
+    assert((flow(inside,3)==vector<int>{0,1,3,5}) && (wrap(inside,3)==vector<int>{2,2}) && inFolder(inside,3));
+    assert(!join(split(inside,3),3)[2].newRow);
+    // A tile that starts a row early keeps doing so.
+    inside[3].newRow=true;
+    assert((flow(inside,3)==vector<int>{0,1,3,6}) && (wrap(inside,3)==vector<int>{2,1,1}) && inFolder(inside,3));
+    assert(join(split(inside,3),3)[3].newRow);
+    // A row that only a taller tile reaches has no tile of its own.
+    inside={tile(L"B",3,2),tile(L"a")};
+    assert((flow(inside,3)==vector<int>{0,6}) && (wrap(inside,3)==vector<int>{1,0,1}) && inFolder(inside,3));
+    // The board of an open folder: the group is as wide and as tall as its tiles reach.
+    data.groups={{L"",{tile(L"w",2,1),tile(L"a"),tile(L"b"),tile(L"c")}}};
+    const auto open=[&] {return Board(data.groups,3,128.f,Gdiplus::SizeF(900,900));};
+    {
+        const auto b=open();
+        assert(b.inFolder && (b.blocks[0].lines==vector<int>{2,2}) && (b.blocks[0].reach==vector<int>{3,2}));
+        assert(b.tile(0,0).Width==2*b.step-4 && b.tile(0,1).X==b.tile(0,0).X+2*b.step && b.tile(0,2).Y==b.tile(0,0).Y+b.step);
+        assert(b.blocks[0].bounds.Width==3*b.step-4);
+    }
+    // A point of the group, counted in places from its first one.
+    const auto within=[&](float along,float below) {
+        const auto b=open();
+        const auto& r=b.blocks[0].bounds;
+        return PointF{r.X+along*b.step,r.Y+56+below*b.step};
+    };
+    const auto move=[&](int i,const PointF& p) {
+        const auto b=open();
+        return b.project(data,0,i,b.target(p,false,0,i));
+    };
+    const auto order=[&] {
+        wstring text;
+        const auto at=flow(data.groups[0].tiles,3);
+        for (size_t i=0;i<at.size();++i) text+=data.groups[0].tiles[i].app.id+std::to_wstring(at[i])+L" ";
+        return text;
+    };
+    assert(order()==L"w0 a2 b3 c4 ");
+    // Before the wide tile: the row is then too long by one, and its last tile goes on to the next row.
+    checkProjection(move(3,within(.1f,.5f)));
+    assert(order()==L"c0 w1 a3 b4 ");
+    // The wide tile spans two places and gives way once the pointer has crossed a quarter of
+    // it: half a place, no sooner.
+    checkProjection(!move(0,within(1.4f,.5f)));
+    assert(order()==L"c0 w1 a3 b4 ");
+    checkProjection(move(0,within(1.6f,.5f)));
+    assert(order()==L"w0 c2 a3 b4 ");
+    checkProjection(move(1,within(.9f,.5f)));
+    assert(order()==L"c0 w1 a3 b4 ");
+    // Whatever tile is dropped wherever in the folder, its group stays sound and loses no tile.
+    const vector<Tile> packed{tile(L"B",2,2),tile(L"a"),tile(L"t",1,3),tile(L"w",3,1),tile(L"b"),tile(L"c",2,1),tile(L"d")};
+    assert(inFolder(packed,3));
+    for (int i=0;i<static_cast<int>(packed.size());++i) for (int row=0;row<21;++row) for (int column=0;column<8;++column) {
+        const float below=-.4f+.45f*static_cast<float>(row),along=.1f+.4f*static_cast<float>(column);
+        data.groups={{L"",packed}};
+        const auto b=open();
+        const auto& r=b.blocks[0].bounds;
+        b.project(data,0,i,b.target(PointF{r.X+along*b.step,r.Y+56+below*b.step},false,0,i));
+        size_t count=0;
+        for (const auto& g:data.groups) {
+            assert(inFolder(g.tiles,3));
+            count+=g.tiles.size();
+        }
+        assert(count==packed.size());
+    }
+
+    // The zoom counts one place. At the limit of its size the icon spans the smaller side of
+    // the tile, and never more: one percent over changes nothing, one under leaves a margin.
+    Appearance style;
+    for (int across=1;across<=largestSpan;++across) for (int tall=1;tall<=largestSpan;++tall) {
+        Tile sized=tile(L"s",across,tall);
+        const int most=100*std::min(across,tall);
+        assert(zoomLimit(sized)==most);
+        const Gdiplus::SizeF room(static_cast<float>(across)*128-4,static_cast<float>(tall)*128-4);
+        const Span size{across,tall};
+        const auto full=fitIcon(most,64,64,room,size),over=fitIcon(most+1,64,64,room,size),under=fitIcon(most-1,64,64,room,size);
+        const float side=full.width*room.Width,smaller=std::min(room.Width,room.Height);
+        assert(std::abs(side-full.height*room.Height)<.01f);
+        assert(std::abs(side-smaller)<.01f);
+        assert(over.width==full.width && over.height==full.height && over.maxX==full.maxX && over.maxY==full.maxY);
+        assert(under.width<full.width && under.height<full.height);
+        assert(fitIcon(300,64,64,room,size).width==full.width);
+        // No room left along the smaller side, and what is left along the other one is real.
+        assert((room.Width<=room.Height?full.maxX:full.maxY)==0);
+        for (int zoom=20;zoom<=300;++zoom) {
+            const auto fit=fitIcon(zoom,64,48,room,size);
+            assert(fit.width>0 && fit.width<=1.00001f && fit.height>0 && fit.height<=1.00001f && fit.maxX>=0 && fit.maxY>=0);
+            for (const int sign:{-1,1}) {
+                const float cx=.5f+static_cast<float>(sign*fit.maxX)*.005f,cy=.5f+static_cast<float>(sign*fit.maxY)*.005f;
+                assert(cx-fit.width/2>=-.00001f && cx+fit.width/2<=1.00001f && cy-fit.height/2>=-.00001f && cy+fit.height/2<=1.00001f);
+            }
+        }
+        // The zoom a tile keeps past its most is drawn at the limit.
+        sized.scale=most+1;
+        assert(iconZoom(style,sized)==most);
+        sized.scale=most;
+        assert(iconZoom(style,sized)==most);
+        sized.scale=most-1;
+        assert(iconZoom(style,sized)==most-1);
+    }
+    // A tile of one place is drawn exactly as before there were sizes.
+    for (int zoom=20;zoom<=300;++zoom) for (const unsigned tall:{16u,48u,64u}) {
+        const auto before=fitIcon(zoom,64,tall),now=fitIcon(zoom,64,tall,{124,124},{1,1});
+        assert(before.width==now.width && before.height==now.height && before.maxX==now.maxX && before.maxY==now.maxY);
+    }
+    // A folder that shows its contents keeps its own limit for one place, times its smaller side.
+    Tile folder=tile(L"f",2,3);
+    folder.children={tile(L"c0"),tile(L"c1")};
+    assert(zoomLimit(folder)==2*(10000/contentsPercent));
+    folder.image=L"picture.png";
+    assert(zoomLimit(folder)==200);
+    std::cout << "PASS tile sizes: places of wide and tall tiles in the menu and in a folder, landing, sound groups, icon at the limits of the zoom\n";
+}
+
 static void checkEmptyPlaces() {
     using namespace tis;
     using namespace tis::reorder;
@@ -1822,6 +2059,7 @@ int main(int argc,char**) {
     checkScrolling();
     checkRowAlignment();
     checkEmptyPlaces();
+    checkTileSizes();
     using namespace tis;
     checkMenuFade();
     if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return 1;

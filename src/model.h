@@ -56,6 +56,8 @@ struct Tile {
     int imageIndex=0; // Icon inside an EXE or DLL chosen as image, as in IconResource.
     unsigned color=0xffffff;
     int scale=0, x=0, y=0;
+    // Places the tile spans in a group of the menu, each way. In a folder every tile takes one.
+    int width=1, height=1;
     int labels=UseGlobal, opacity=-1, trim=UseGlobal; // trim: -1 follow global, 0 off, 1 on.
     int replacePlate=UseGlobal; // Same three values. Only matters while the tile follows the general colour.
     // While this tile is an open folder. A negative opacity follows the general setting.
@@ -68,6 +70,26 @@ struct Tile {
     bool folder() const {return !children.empty();}
     void tidy(); // Drops empty sections, and a last one that says nothing.
 };
+constexpr int largestSpan=3; // A tile spans up to this many places each way.
+// The places a tile takes from its own, in a group that is "across" places wide.
+struct Span {
+    int across=1, down=1;
+};
+inline Span spanOf(const Tile& tile,int across) {
+    return {std::clamp(tile.width,1,std::min(across,largestSpan)),std::clamp(tile.height,1,largestSpan)};
+}
+// The zoom of an icon counts one place: at "single" the icon spans a tile of one place. A tile
+// that spans several places may zoom that many times further, by the smaller of its two sides.
+inline int zoomLimit(const Tile& tile,int single) {
+    return single*std::clamp(std::min(tile.width,tile.height),1,largestSpan);
+}
+// Gives a tile its size. A zoom that the new size no longer allows comes down to the highest
+// one it allows. Zero follows the general zoom and stays.
+inline void resize(Tile& tile,Span size,int single) {
+    tile.width=std::clamp(size.across,1,largestSpan);
+    tile.height=std::clamp(size.down,1,largestSpan);
+    tile.scale=std::min(tile.scale,zoomLimit(tile,single));
+}
 struct Fill {
     unsigned color=0;
     int opacity=0;

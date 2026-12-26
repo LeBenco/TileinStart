@@ -114,10 +114,13 @@ int iconZoom(const Appearance& style,const Tile& tile) {
     const int zoom=std::min(tile.scale?tile.scale:style.zoom,zoomLimit(tile));
     return showsContents(tile)?zoom*contentsPercent/iconPercent:zoom;
 }
-IconFit fitIcon(int zoom,unsigned width,unsigned height) {
+IconFit fitIcon(int zoom,unsigned width,unsigned height,const Gdiplus::SizeF& tile,Span size) {
     if (!width || !height) width=height=1;
-    const double ratio=std::clamp(zoom,20,maxZoom)*iconPercent/(10000.0*std::max(width,height));
-    const double w=width*ratio,h=height*ratio;
+    // The zoom counts one place of the tile, the smaller way when the places are not square.
+    const double unit=std::min(tile.Width/static_cast<float>(size.across),tile.Height/static_cast<float>(size.down));
+    const int limit=maxZoom*std::min(size.across,size.down);
+    const double ratio=std::clamp(zoom,20,limit)*iconPercent/(10000.0*std::max(width,height));
+    const double w=width*ratio*(unit/tile.Width),h=height*ratio*(unit/tile.Height);
     return {static_cast<float>(w),static_cast<float>(h),
             static_cast<int>(100*(1-w)),static_cast<int>(100*(1-h))};
 }
@@ -140,7 +143,7 @@ static void tileCaption(Graphics& g,const wstring& title,float imageBottom,RectF
     SolidBrush brush(rgb(color));
     g.DrawString(title.c_str(),-1,&font,area,&format,&brush);
 }
-void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed) {
+void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed,Span size) {
     auto state=g.Save();
     g.SetClip(r,CombineModeIntersect);
     // A packaged app keeps the background it declares, unless the user chose a colour for the
@@ -155,7 +158,7 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
     unsigned text=(alpha>60 && c.GetR()*299+c.GetG()*587+c.GetB()*114>156000)?0x11151c:0xffffff;
     float w=r.Width,h=r.Height;
     const auto sw=image?image->GetWidth():0,sh=image?image->GetHeight():0;
-    const auto fit=fitIcon(iconZoom(a,t),sw,sh);
+    const auto fit=fitIcon(iconZoom(a,t),sw,sh,{w,h},size);
     const float iw=w*fit.width,ih=h*fit.height;
     const float cx=r.X+w*(.5f+static_cast<float>(std::clamp(t.x,-fit.maxX,fit.maxX))*.005f);
     const float cy=r.Y+h*(.5f+static_cast<float>(std::clamp(t.y,-fit.maxY,fit.maxY))*.005f);
@@ -719,6 +722,25 @@ struct Editor {
     wstring original{},replacement{};
     bool plated=false; // The application declares a background of its own.
 
+    // The places the preview shows the tile on.
+    Span shown() const {return spanOf(copy,largestSpan);}
+    // The tile as the preview shows it, in the middle of the room given: its longer side is as
+    // long as a tile of one place, and the gap between two places keeps its share.
+    RectF shape(float roomX,float roomY) const {
+        const auto size=shown();
+        const float across=static_cast<float>(size.across)*128-4,down=static_cast<float>(size.down)*128-4;
+        const float fit=124/std::max(across,down);
+        return {(roomX-across*fit)/2,(roomY-down*fit)/2,across*fit,down*fit};
+    }
+    void loadSize(HWND h) const {
+        const auto show=[&](int arrows,int places) {
+            SendDlgItemMessageW(h,arrows,UDM_SETRANGE32,1,largestSpan);
+            SendDlgItemMessageW(h,arrows,UDM_SETPOS32,0,places);
+        };
+        show(WIDTH_SPIN,copy.width);
+        show(HEIGHT_SPIN,copy.height);
+    }
+
     // The icon the tile had before anyone changed it.
     bool defaultIcon() const {
         return original.empty()?copy.image.empty():same(copy.image,original) && !copy.imageIndex;
@@ -780,7 +802,8 @@ struct Editor {
         modes(h,copy.labels,true);
         if (copy.opacity<0) copy.color=style.tileColor;
         loadTransparency(h);
-        if (copy.scale) copy.scale=std::clamp(copy.scale,20,maxZoom);
+        if (copy.scale) copy.scale=std::clamp(copy.scale,20,zoomLimit(copy));
+        loadSize(h);
         fitZoom(h);
         showImageName(h);
         SetDlgItemTextW(h,TITLE,copy.title.c_str());
@@ -794,13 +817,15 @@ struct Editor {
         slider(h,FOLDER_ALPHA,100-fill.opacity);
         panel.reset(h,fill.color);
     }
-    // The range depends on whether a folder shows an image or its contents.
+    // The range depends on whether a folder shows an image or its contents, and on the places
+    // the tile spans.
     void fitZoom(HWND h) {
         slider(h,ZOOM,copy.scale?copy.scale:style.zoom,20,zoomLimit(copy));
         fitPosition(h);
     }
     void fitPosition(HWND h) {
-        const auto fit=fitIcon(iconZoom(style,copy),pic?pic->GetWidth():0,pic?pic->GetHeight():0);
+        const auto area=shape(0,0);
+        const auto fit=fitIcon(iconZoom(style,copy),pic?pic->GetWidth():0,pic?pic->GetHeight():0,{area.Width,area.Height},shown());
         copy.x=std::clamp(copy.x,-fit.maxX,fit.maxX);
         copy.y=std::clamp(copy.y,-fit.maxY,fit.maxY);
         slider(h,XPOS,copy.x,-fit.maxX,fit.maxX);
@@ -843,6 +868,8 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         centerEdit(GetDlgItem(h,HEX_COLOR));
         centerEdit(GetDlgItem(h,TITLE));
         SendDlgItemMessageW(h,HEX_COLOR,EM_SETLIMITTEXT,7,0);
+        SendDlgItemMessageW(h,WIDTH_CTL,EM_SETLIMITTEXT,1,0);
+        SendDlgItemMessageW(h,HEIGHT_CTL,EM_SETLIMITTEXT,1,0);
         centerEdit(GetDlgItem(h,FOLDER_HEX));
         SendDlgItemMessageW(h,FOLDER_HEX,EM_SETLIMITTEXT,7,0);
         if (e->copy.folder()) {
@@ -905,7 +932,7 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         float sx=(float)d->rcItem.right,sy=(float)d->rcItem.bottom;
         float scale=std::min(sx,sy)/150.f;
         g.ScaleTransform(scale,scale);
-        drawTile(g,e->style,t,e->pic,{(sx/scale-124)/2,(sy/scale-124)/2,124,124});
+        drawTile(g,e->style,t,e->pic,e->shape(sx/scale,sy/scale),false,false,e->shown());
         return TRUE;
     }
     if (m==WM_HSCROLL && lp) {
@@ -969,6 +996,20 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             t.scale=0;
             e->fitZoom(h);
             break;
+        case WIDTH_CTL: case HEIGHT_CTL: {
+            // A field left on anything but a size gets the size in use back.
+            if (HIWORD(wp)==EN_KILLFOCUS) {e->loadSize(h);return TRUE;}
+            if (HIWORD(wp)!=EN_CHANGE) return FALSE;
+            BOOL read=FALSE;
+            const int places=static_cast<int>(GetDlgItemInt(h,LOWORD(wp),&read,FALSE));
+            if (!read || places<1 || places>largestSpan) return TRUE;
+            const int width=LOWORD(wp)==WIDTH_CTL?places:t.width,height=LOWORD(wp)==HEIGHT_CTL?places:t.height;
+            if (width==t.width && height==t.height) return TRUE;
+            // A smaller tile allows less zoom: the zoom comes down with it.
+            resize(t,{width,height},singleZoom(t));
+            e->fitZoom(h);
+            break;
+        }
         case TRIM_TILE: {
             const auto st=IsDlgButtonChecked(h,TRIM_TILE);
             t.trim=st==BST_CHECKED?1:st==BST_INDETERMINATE?int{UseGlobal}:0;

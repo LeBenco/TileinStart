@@ -53,4 +53,8 @@
 #define BLUR_CTL 1055
 #define BLUR_TEXT 1056
 #define ANIMATION_CTL 1057
+#define WIDTH_CTL 1058
+#define WIDTH_SPIN 1059
+#define HEIGHT_CTL 1060
+#define HEIGHT_SPIN 1061
 #define ID_FRENCH 104

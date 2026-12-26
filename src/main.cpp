@@ -690,6 +690,14 @@ void preview(PointF p) {
     if (pressed.kind==Heading) {
         const auto floating=motion.floating(-1);
         probe={std::max(50.f,floating.X+25),std::max(12.f,floating.Y+25)};
+    } else if (pressed.kind==TileHit) {
+        // A tile that spans several places lands by its top left one, wherever it was taken:
+        // the probe goes back from the place under the pointer to that one.
+        const auto floating=motion.floating(pressed.index);
+        const auto size=spanOf(tileOf(pressed),motion.original.across);
+        const float step=motion.original.step;
+        probe.X-=std::clamp(std::floor((probe.X-floating.X)/step),0.f,static_cast<float>(size.across-1))*step;
+        probe.Y-=std::clamp(std::floor((probe.Y-floating.Y)/step),0.f,static_cast<float>(size.down-1))*step;
     }
     auto target=p.Y<head || p.Y>=height-foot?reorder::Target{}:
         motion.original.target(probe,pressed.kind==Heading,pressed.group,pressed.index,
@@ -828,17 +836,18 @@ Picture folderContents(const Tile& folder) {
 
 struct TilePreview { Tile tile; Picture image; };
 std::optional<TilePreview> tilePreview;
-void paintTile(Graphics& g,const Tile& t,RectF r,bool hot) {
+// "size" gives the places the rectangle spans.
+void paintTile(Graphics& g,const Tile& t,RectF r,bool hot,Span size={}) {
     if (tilePreview && tilePreview->tile.app.id==t.app.id) {
-        drawTile(g,currentStyle(),tilePreview->tile,tilePreview->image,r,hot);
+        drawTile(g,currentStyle(),tilePreview->tile,tilePreview->image,r,hot,false,size);
         return;
     }
-    auto render=[&t](Graphics& canvas,RectF rect,bool highlight) {
+    auto render=[&t,size](Graphics& canvas,RectF rect,bool highlight) {
         const auto it=images.find(key(t));
         auto image=it==images.end()?Picture{}:it->second;
         // Without an image, or if its file has become unreadable.
         if (showsContents(t) || (t.folder() && it!=images.end() && !image)) image=folderContents(t);
-        drawTile(canvas,currentStyle(),t,image,rect,highlight);
+        drawTile(canvas,currentStyle(),t,image,rect,highlight,false,size);
     };
     if (!gesture) {render(g,r,hot);return;}
     // Render once per moving/overlapping tile. Keep alpha so a translucent
@@ -1059,7 +1068,7 @@ void drawCard(Graphics& g) {
             const auto lit=[&](const Hit& hit) {return hit.kind==kind && hit.child==item;};
             const bool hot=lit(hover) || lit(focus) || (carried && i>=0 && view.sourceIndex>=0);
             if (i<0) paintTitle(g,view.id,group,owner.name,view.place(group,i),hot);
-            else paintTile(g,owner.tiles[i],view.place(group,i),hot);
+            else paintTile(g,owner.tiles[i],view.place(group,i),hot,spanOf(owner.tiles[i],view.grid.board.across));
         });
     };
     paint(false);
@@ -1522,7 +1531,7 @@ void draw(Graphics& g,bool hasBackdrop=false) {
         if (hit.kind==Heading) {
             paintTitle(g,{},hit.group,group.name,r,hot);
         } else {
-            paintTile(g,group.tiles[hit.index],r,hot);
+            paintTile(g,group.tiles[hit.index],r,hot,spanOf(group.tiles[hit.index],currentStyle().columns));
         }
     };
     // Paint the lifted item last, including the entire group during landing.
@@ -2050,6 +2059,13 @@ void previewTile(const Tile& tile,const Picture& image) {
     const bool recolored=before && tile.folder() &&
         !sameFill(folderFill(currentStyle(),tile),folderFill(currentStyle(),*before));
     tilePreview=TilePreview{tile,image};
+    // The size shows at once, and the tiles it pushes away with it. action() takes it back
+    // when the editor is cancelled.
+    if (auto* shown=layout.find(tile.app.id);shown && (shown->width!=tile.width || shown->height!=tile.height)) {
+        shown->width=tile.width;
+        shown->height=tile.height;
+        arrangeHits();
+    }
     if (recolored) openSample(tile.app.id);
     refreshFolder();
     forgetFrame();
@@ -2071,7 +2087,15 @@ void action(Hit hit,int id) {
         if (id==Edit) {
             const auto previousKey=key(tile);
             const auto contents=tile.folder()?folderContents(tile):Picture{};
+            const int wide=tile.width,tall=tile.height;
             changed=editTile(hwnd,tile,currentStyle(),previewTile,contents);
+            if (!changed && (tile.width!=wide || tile.height!=tall)) {
+                // The preview had resized the tile, in the menu or in its folder.
+                tile.width=wide;
+                tile.height=tall;
+                arrangeHits();
+                refreshFolder();
+            }
             if (changed && tilePreview) {
                 images.erase(previousKey);
                 if (!contents || tilePreview->image!=contents) images[key(tile)]=tilePreview->image;

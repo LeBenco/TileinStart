@@ -586,7 +586,7 @@ Layout fixture() {
     for (const auto name:{L"B1",L"B2"}) layout.add(1,App{wstring(L"TisTest.")+name,name,{}});
     return layout;
 }
-constexpr wchar_t A1[]=L"TisTest.A1",A2[]=L"TisTest.A2",A4[]=L"TisTest.A4",B1[]=L"TisTest.B1",B2[]=L"TisTest.B2";
+constexpr wchar_t A1[]=L"TisTest.A1",A2[]=L"TisTest.A2",A3[]=L"TisTest.A3",A4[]=L"TisTest.A4",B1[]=L"TisTest.B1",B2[]=L"TisTest.B2";
 
 // No group stands over another.
 void disjoint(const Scene& scene) {
@@ -1217,6 +1217,141 @@ void tileEditor() {
         const auto tile=savedTile(menu,A1);
         return tile.title==L"A1" && tile.opacity<0 && tile.scale==0 && tile.trim==UseGlobal;
     },L"the tile goes back to the general settings",8000);
+}
+// No tile stands over another.
+void apart(const Scene& scene) {
+    for (const auto& a:scene.tiles) for (const auto& b:scene.tiles) expect(&a==&b || !overlap(a.r,b.r),L"tiles "+a.id+L" and "+b.id+L" overlap");
+}
+// The size of a tile, in its editor: how many places it spans across and down. The zoom may go
+// as far as the smaller of the two allows, and a tile that gets smaller brings its zoom down.
+void tileSize() {
+    const auto layout=fixture();
+    Menu menu(&layout);
+    auto scene=menu.settle();
+    const RECT one=scene.need(A1).r;
+    const int step=scene.need(A2).r.left-one.left,side=one.right-one.left;
+    // A tile that spans so many places, give or take the rounding of one pixel.
+    const auto spans=[&](const RECT& r,int across,int down) {
+        return std::abs(r.right-r.left-((across-1)*step+side))<=1 && std::abs(r.bottom-r.top-((down-1)*step+side))<=1;
+    };
+    HWND editor=openEditor(menu,A1);
+    const HWND width=GetDlgItem(editor,WIDTH_CTL),height=GetDlgItem(editor,HEIGHT_CTL),zoom=GetDlgItem(editor,ZOOM);
+    const auto limit=[&] {return static_cast<int>(SendMessageW(zoom,TBM_GETRANGEMAX,0,0));};
+    const auto position=[&] {return static_cast<int>(SendMessageW(zoom,TBM_GETPOS,0,0));};
+    expect(textOf(width)==L"1" && textOf(height)==L"1" && limit()==100,L"a tile does not start on one place, with a zoom of 100 at most");
+    // Wider only: its smaller side is still one place.
+    replaceText(width,L"2");
+    expect(limit()==100,L"a tile two places wide and one tall allows more than a zoom of 100");
+    replaceText(height,L"2");
+    until([&] {return limit()==200;},L"two places each way allow a zoom of 200",8000);
+    expect(slide(zoom,VK_END)==200,L"the zoom does not reach 200");
+    // One place fewer down: the zoom comes down to the 100 that this size allows, no further.
+    replaceText(height,L"1");
+    until([&] {return limit()==100 && position()==100;},L"a smaller tile brings its zoom down to its limit",8000);
+    // Taller again: the limit follows the smaller side, and the zoom is given nothing back.
+    replaceText(height,L"3");
+    until([&] {return limit()==200 && position()==100;},L"a larger tile keeps the zoom it had",8000);
+    // A size out of range is not taken, and the field left on it shows the size in use again.
+    replaceText(width,L"7");
+    expect(limit()==200,L"a width of 7 was taken");
+    input::key(VK_TAB);
+    until([&] {return textOf(width)==L"2";},L"the field left on 7 shows the width in use",8000);
+    press(editor,IDOK);
+    until([&] {const auto tile=savedTile(menu,A1);return tile.width==2 && tile.height==3 && tile.scale==100;},L"the size and the zoom are saved",8000);
+    menu.show();
+    input::glide(menu.rest());
+    until([&] {return spans(menu.settle().need(A1).r,2,3);},L"the tile spans two places by three",8000);
+    scene=menu.settle();
+    apart(scene);
+    disjoint(scene);
+    expect(scene.need(A1).r.left==one.left && scene.need(A1).r.top==one.top,L"the tile left its place");
+    expect(scene.need(A2).r.left==one.left+2*step && scene.need(A2).r.top==one.top && spans(scene.need(A2).r,1,1),L"the next tile is not beside the large one");
+    // Cancel keeps nothing, in the file or in the menu.
+    editor=openEditor(menu,A1);
+    replaceText(GetDlgItem(editor,WIDTH_CTL),L"1");
+    press(editor,IDCANCEL);
+    expect(savedTile(menu,A1).width==2,L"Cancel saved the width");
+    menu.show();
+    input::glide(menu.rest());
+    expect(spans(menu.settle().need(A1).r,2,3),L"Cancel left the tile narrower in the menu");
+    // The general settings give the tile one place back.
+    editor=openEditor(menu,A1);
+    input::click(middle(GetDlgItem(editor,RESET_TILE)));
+    until([&] {return textOf(GetDlgItem(editor,WIDTH_CTL))==L"1" && textOf(GetDlgItem(editor,HEIGHT_CTL))==L"1";},L"the reset gives the tile one place back",8000);
+    press(editor,IDOK);
+    until([&] {const auto tile=savedTile(menu,A1);return tile.width==1 && tile.height==1;},L"the return to one place is saved",8000);
+    menu.show();
+    input::glide(menu.rest());
+    until([&] {return spans(menu.settle().need(A1).r,1,1);},L"the tile is back on one place",8000);
+}
+// A tile of several places is moved by any of them and lands by its top left one. On places
+// that are all free nothing else moves.
+void moveSizedTile() {
+    auto layout=fixture();
+    layout.groups[0].tiles[0].width=layout.groups[0].tiles[0].height=2;
+    Menu menu(&layout);
+    auto scene=menu.settle();
+    const RECT a1=scene.need(A1).r,a2=scene.need(A2).r,a3=scene.need(A3).r,a4=scene.need(A4).r;
+    const int step=a3.top-a2.top,side=a2.right-a2.left;
+    expect(step>0 && a2.left==a1.left+2*step && a2.top==a1.top && a3.left==a2.left && a4.left==a1.left && a4.top==a1.top+2*step,
+           L"Alpha is not laid out around its large tile");
+    apart(scene);
+    // Taken by its bottom right place and carried to the third place of the fourth row: its
+    // top left place is then the second of the third row, beside A4.
+    const RECT taken{a1.left+step,a1.top+step,a1.right,a1.bottom};
+    input::drag(taken,{a1.left+2*step+side/2,a1.top+3*step+side/2});
+    until([&] {const RECT r=menu.settle().need(A1).r;return r.left==a1.left+step && r.top==a1.top+2*step;},L"the large tile lands by its top left place",8000);
+    scene=menu.settle();
+    apart(scene);
+    disjoint(scene);
+    const auto same=[](const RECT& a,const RECT& b) {return EqualRect(&a,&b)!=FALSE;};
+    expect(same(scene.need(A2).r,a2) && same(scene.need(A3).r,a3) && same(scene.need(A4).r,a4),L"another tile moved");
+    expect(scene.need(A1).r.right-scene.need(A1).r.left==a1.right-a1.left && scene.need(A1).r.bottom-scene.need(A1).r.top==a1.bottom-a1.top,L"the tile changed size");
+    const auto saved=menu.saved();
+    expect(saved.groups[0].tiles.size()==4 && saved.groups[0].tiles[3].app.id==A1 && saved.groups[0].tiles[3].width==2 && saved.groups[0].tiles[3].height==2,
+           L"the move of the large tile was not saved");
+}
+// A tile inside a folder has a size too. The open folder shows it, and the tiles that follow
+// go on to the next places where they fit.
+void sizeInFolder() {
+    auto layout=fixture();
+    for (int i=0;i<3;++i) layout.merge(0,1,0,0);
+    Menu menu(&layout);
+    // Opens the folder when it is closed, and gives its tiles once they stand still.
+    const auto opened=[&] {
+        menu.show();
+        if (!menu.settle().folderOpen) {
+            const auto scene=menu.settle();
+            const Scene::Tile* made=nullptr;
+            for (const auto& t:scene.tiles) if (t.folder) made=&t;
+            if (!made) fail(L"the folder is not on screen");
+            input::click(centre(made->r));
+        }
+        until([&] {const auto now=menu.scene();return now.folderOpen && now.children.size()==4;},L"the folder opens on its four tiles",8000);
+        return menu.settle().children;
+    };
+    auto children=opened();
+    expect(children[0].id==A1 && children[1].r.top==children[0].r.top && children[1].r.left>children[0].r.left,L"the tiles of the folder do not start on one row");
+    input::rightClick(centre(children[0].r));
+    awaitPopup();
+    input::key(VK_DOWN,true);
+    input::key(VK_RETURN);
+    HWND editor=nullptr;
+    until([&] {editor=dialog(menu,TITLE);return editor!=nullptr;},L"the editor of the tile opens",10000);
+    expect(IsWindowEnabled(GetDlgItem(editor,WIDTH_CTL)) && IsWindowEnabled(GetDlgItem(editor,HEIGHT_CTL)),L"the size of a tile in a folder cannot be set");
+    replaceText(GetDlgItem(editor,WIDTH_CTL),L"2");
+    replaceText(GetDlgItem(editor,HEIGHT_CTL),L"2");
+    until([&] {return SendMessageW(GetDlgItem(editor,ZOOM),TBM_GETRANGEMAX,0,0)==200;},L"two places each way allow a zoom of 200 in a folder too",8000);
+    press(editor,IDOK);
+    until([&] {const auto tile=savedTile(menu,A1);return tile.width==2 && tile.height==2;},L"the size of the tile of the folder is saved",8000);
+    // Three tiles to a row: A1 on two places each way, A2 and A3 beside it, A4 under it.
+    children=opened();
+    const RECT large=children[0].r,beside=children[1].r,under=children[2].r,last=children[3].r;
+    const int step=under.top-beside.top,side=beside.right-beside.left;
+    expect(step>0 && std::abs(large.right-large.left-(step+side))<=1 && std::abs(large.bottom-large.top-(step+side))<=1,L"the tile does not span two places each way in the folder");
+    expect(beside.left==large.left+2*step && beside.top==large.top && under.left==beside.left,L"A2 and A3 are not beside the large tile");
+    expect(last.left==large.left && last.top==large.top+2*step,L"A4 is not under the large tile");
+    for (const auto& a:children) for (const auto& b:children) expect(&a==&b || !overlap(a.r,b.r),L"tiles "+a.id+L" and "+b.id+L" overlap in the folder");
 }
 // A click on the title of a group edits it. Enter keeps the new name, a name already taken is
 // refused, and Escape keeps the old one without closing the menu.
@@ -1924,6 +2059,7 @@ const Case cases[]={
     {L"empty-place",emptyPlace},{L"folder",folder},{L"remove",removeTile},{L"search",search},{L"search-launch",searchLaunch},{L"typed-path",openTypedPath},
     {L"launch",launchApplication},{L"settings",settingsTabs},{L"settings-effects",settingsEffects},{L"background",backgroundFollows},{L"background-blur",backgroundBlur},{L"menu-animation",menuAnimation},{L"dialog-texts",dialogTexts},
     {L"wheel",wheelScroll},{L"scrolling",scrolling},{L"drag-past-screen",dragPastTheScreen},{L"tile-editor",tileEditor},
+    {L"tile-size",tileSize},{L"tile-size-move",moveSizedTile},{L"tile-size-folder",sizeInFolder},
     {L"icon-picker",iconPicker},{L"reading-keeps-extensions",readingKeepsExtensions},{L"group-rename",renameGroup},{L"group-new",newGroup},{L"group-move",moveGroup},
     {L"applications",applicationsList},{L"restart",restartKeepsLayout},{L"second-start",secondStart},{L"unreadable-layout",unreadableLayout},
 };

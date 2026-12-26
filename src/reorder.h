@@ -14,8 +14,10 @@ struct Block {
     int savedColumn=0;
     bool shifted=false;
     bool plain=false; // The only, unnamed group of a folder. It has no title.
-    vector<int> lines; // Length of each row. In the menu, up to its last tile: empty places count.
+    vector<int> lines; // In the menu, how far each row reaches. In a folder, how many tiles start on it.
+    vector<int> reach; // How far each row reaches, in places: empty places count, and tiles that span several.
     vector<int> places; // Where each tile sits, in reading order: row*across+column.
+    vector<Span> spans; // The places each tile takes from its own. One in a folder.
     GroupPosition place{};
     GroupPosition preferred{};
 };
@@ -54,28 +56,76 @@ inline int insertion(const PointF& p,int across,float step,int lifted) {
     return row*across+static_cast<int>(p.X/step+bias);
 }
 
-// Rows hold up to "across" tiles. In a folder, a tile may start a row early.
-inline vector<int> wrap(const vector<Tile>& tiles,int across) {
-    vector<int> lengths;
+// Whether two tiles share a place. Each is given by its own place and the places it takes from it.
+inline bool overlap(int a,const Span& first,int b,const Span& second,int across) {
+    return a%across<b%across+second.across && b%across<a%across+first.across &&
+           a/across<b/across+second.down && b/across<a/across+first.down;
+}
+// In a folder the tiles follow one another and leave no empty place by choice: each takes the
+// next place where it fits, its top left one when it spans several, and a tile may start a
+// row early. This gives where each tile sits, in reading order: row*across+column.
+inline vector<int> flow(const vector<Tile>& tiles,int across) {
+    vector<int> result;
+    result.reserve(tiles.size());
+    vector<Span> sizes;
+    sizes.reserve(tiles.size());
+    int next=0;
     for (const auto& tile:tiles) {
-        if (lengths.empty() || tile.newRow || lengths.back()>=across) lengths.push_back(0);
-        ++lengths.back();
+        const auto size=spanOf(tile,across);
+        int place=next;
+        if (tile.newRow && place%across) place=(place/across+1)*across;
+        const auto fits=[&] {
+            if (place%across+size.across>across) return false;
+            for (size_t i=0;i<result.size();++i)
+                if (overlap(place,size,result[i],sizes[i],across)) return false;
+            return true;
+        };
+        while (!fits()) ++place;
+        result.push_back(place);
+        sizes.push_back(size);
+        next=place+1;
     }
-    if (lengths.empty()) lengths.push_back(0);
+    return result;
+}
+// How many tiles of a folder group start on each of its rows. A row that only a taller tile
+// reaches has none.
+inline vector<int> wrap(const vector<Tile>& tiles,int across) {
+    const auto at=flow(tiles,across);
+    int reached=1;
+    for (size_t i=0;i<at.size();++i) reached=std::max(reached,at[i]/across+spanOf(tiles[i],across).down);
+    vector<int> lengths;
+    lengths.assign(reached,0);
+    for (const int place:at) ++lengths[place/across];
     return lengths;
 }
-// In a group of the menu a tile may leave empty places before it. This gives where each tile
-// sits, in reading order: row*across+column. A row left entirely empty takes no room.
+// In a group of the menu a tile may leave empty places before it, and may span several places
+// from its own, which is its top left one. This gives where each tile sits, in reading order:
+// row*across+column. A tile that does not fit where it is asked for, because the row ends or
+// another tile is in the way, takes the next place where it fits. A row left entirely empty
+// takes no room.
 inline vector<int> places(const vector<Tile>& tiles,int across) {
     vector<int> result;
     result.reserve(tiles.size());
-    int next=0;
+    vector<Span> sizes;
+    sizes.reserve(tiles.size());
+    int next=0,rows=0; // The place after the last tile, and how many rows the tiles reach.
+    const auto fits=[&](int place,const Span& size) {
+        if (place%across+size.across>across) return false;
+        for (size_t i=0;i<result.size();++i)
+            if (overlap(place,size,result[i],sizes[i],across)) return false;
+        return true;
+    };
     for (const auto& tile:tiles) {
+        const auto size=spanOf(tile,across);
         int place=next+std::max(0,tile.skip);
-        const int emptyRows=place/across-(next?(next-1)/across+1:0);
+        // No tile reaches past the rows counted so far: the rows between them and the place are empty.
+        const int emptyRows=place/across-rows;
         if (emptyRows>0) place-=emptyRows*across;
+        while (!fits(place,size)) ++place;
         result.push_back(place);
+        sizes.push_back(size);
         next=place+1;
+        rows=std::max(rows,place/across+size.down);
     }
     return result;
 }
@@ -118,19 +168,29 @@ inline Tile pull(Lines& lines,const Cell& from) {
     pulled.newRow=false;
     return pulled;
 }
-// Empty rows vanish. Tiles flow on by themselves after a full row.
+// Empty rows vanish. The first tile of a row starts it early only where it would otherwise
+// follow the tile before it on the same row: after a full row the tiles flow on by themselves.
 inline vector<Tile> join(Lines lines,int across) {
     vector<Tile> tiles;
-    int previous=across;
     for (auto& line:lines) {
-        if (line.empty()) continue;
         for (auto& tile:line) {
-            tile.newRow=&tile==&line.front() && previous<across;
+            const bool starts=&tile==&line.front() && !tiles.empty();
+            tile.newRow=false;
             tiles.push_back(std::move(tile));
+            if (!starts) continue;
+            const auto at=flow(tiles,across);
+            tiles.back().newRow=at.back()/across<=at[at.size()-2]/across;
         }
-        previous=static_cast<int>(line.size());
     }
     return tiles;
+}
+// Whether a row of a folder holds more than fits on it: its last tiles then start another row.
+inline bool overfull(const Lines& lines,size_t row,int across) {
+    const auto count=lines[row].size();
+    if (count<2) return false;
+    const auto tiles=join(Lines(lines.begin(),lines.begin()+static_cast<Lines::difference_type>(row)+1),across);
+    const auto at=flow(tiles,across);
+    return at.back()/across!=at[at.size()-count]/across;
 }
 
 // Which ways the menu may scroll. Sideways, groups keep the column they were given even past
@@ -165,7 +225,7 @@ struct Board {
         return top+static_cast<float>(pos.rows)*step+static_cast<float>(pos.headers)*headerStep;
     }
     static int rows(const Block& b) {return static_cast<int>(b.lines.size());}
-    static int cells(const Block& b) {return std::max(1,*std::max_element(b.lines.begin(),b.lines.end()));}
+    static int cells(const Block& b) {return std::max(1,*std::max_element(b.reach.begin(),b.reach.end()));}
     void update(Block& b) const {
         b.bounds.X=horizontal(b.place);
         b.bounds.Y=vertical(b.place);
@@ -293,15 +353,19 @@ struct Board {
         for (const auto& group:groups) {
             Block b;
             b.count=static_cast<int>(group.tiles.size());
-            if (inFolder) {
-                b.lines=wrap(group.tiles,across);
-                for (int row=0;row<rows(b);++row)
-                    for (int column=0;column<b.lines[row];++column) b.places.push_back(row*across+column);
-            } else {
-                b.places=places(group.tiles,across);
-                b.lines.assign(b.places.empty()?1:b.places.back()/across+1,0);
-                for (const int place:b.places) b.lines[place/across]=std::max(b.lines[place/across],place%across+1);
+            b.places=inFolder?flow(group.tiles,across):places(group.tiles,across);
+            int reached=1;
+            for (size_t i=0;i<b.places.size();++i) {
+                b.spans.push_back(spanOf(group.tiles[i],across));
+                reached=std::max(reached,b.places[i]/across+b.spans[i].down);
             }
+            b.reach.assign(reached,0);
+            for (size_t i=0;i<b.places.size();++i)
+                for (int row=0;row<b.spans[i].down;++row) {
+                    auto& line=b.reach[b.places[i]/across+row];
+                    line=std::max(line,b.places[i]%across+b.spans[i].across);
+                }
+            b.lines=inFolder?wrap(group.tiles,across):b.reach;
             b.plain=inFolder && groups.size()==1 && group.name.empty();
             b.bounds.Width=static_cast<float>(cells(b))*step-4;
             b.bounds.Height=static_cast<float>(rows(b))*step+headerStep-spacingY;
@@ -358,7 +422,9 @@ struct Board {
         const int count=static_cast<int>(all.size());
         const int place=i<count?all[i]:(count?all.back()+1:0)+i-count;
         const int row=place/across,column=place%across;
-        return {r.X+static_cast<float>(column)*step,r.Y+56+static_cast<float>(row)*step,step-4,step-4};
+        const Span size=i<count?blocks[g].spans[i]:Span{};
+        return {r.X+static_cast<float>(column)*step,r.Y+56+static_cast<float>(row)*step,
+                static_cast<float>(size.across)*step-4,static_cast<float>(size.down)*step-4};
     }
 
     GroupPosition snap(const PointF& origin,const RectF& shape,int lifted) const {
@@ -463,7 +529,7 @@ struct Board {
         const float y=p.Y-b.bounds.Y-56+2;
         Target result{g,0};
         if (y<-20 && !b.plain) {
-            result.fresh=b.lines.back()>=across;
+            result.fresh=b.reach.back()>=across;
             result.row=result.fresh?last:last-1;
             result.before=result.fresh?0:b.lines.back();
             return result;
@@ -478,8 +544,28 @@ struct Board {
         result.row=static_cast<int>(y/step);
         const float x=std::clamp(p.X-b.bounds.X,0.f,static_cast<float>(across)*step-1);
         const auto from=g==source?cell(b.lines,index):Cell{-1};
-        result.before=std::min(b.lines[result.row],insertion({x,0},across,step,from.row==result.row?from.column:-1));
+        result.before=rowInsertion(b,{result.row,from.row==result.row?from.column:-1},x);
         return result;
+    }
+    // The index a tile dropped at "x" takes among the tiles that start on a row of a folder
+    // group: after those the pointer has passed. A tile is passed at its middle. On the row the
+    // lifted tile comes from, a neighbour gives way once the pointer has crossed a quarter of
+    // it. "to" gives the row, and the index the lifted tile has there, or -1.
+    int rowInsertion(const Block& b,const Cell& to,float x) const {
+        const int row=to.row,lifted=to.column;
+        vector<int> starting;
+        for (int i=0;i<b.count;++i) if (b.places[i]/across==row) starting.push_back(i);
+        const auto start=[&](int i) {return static_cast<float>(b.places[i]%across)*step;};
+        const auto width=[&](int i) {return static_cast<float>(b.spans[i].across)*step;};
+        float passed=.5f;
+        if (lifted>=0 && lifted<static_cast<int>(starting.size())) {
+            const int own=starting[lifted];
+            if (x<start(own)) passed=.75f;
+            else if (x>=start(own)+width(own)) passed=.25f;
+        }
+        int before=0;
+        for (const int i:starting) if (x>=start(i)+width(i)*passed) ++before;
+        return before;
     }
     Target folderTarget(const PointF& p,int source,int index) const {
         const auto count=static_cast<int>(blocks.size());
@@ -494,7 +580,7 @@ struct Board {
             const auto& r=b.bounds;
             if (p.Y<r.Y || p.Y>=r.GetBottom()+step*.4f || p.X<r.X-4) continue;
             const int row=std::clamp(static_cast<int>((p.Y-r.Y-54)/step),0,rows(b)-1);
-            if (p.X<r.X+static_cast<float>(std::min(across,b.lines[row]+1))*step) return rowTarget(p,i,source,index);
+            if (p.X<r.X+static_cast<float>(std::min(across,b.reach[row]+1))*step) return rowTarget(p,i,source,index);
         }
         return {};
     }
@@ -525,14 +611,21 @@ struct Board {
     }
     // The place of a group under the pointer. On a tile, the lifted one comes before or after
     // it and the rest shifts, as it always did. On an empty place it simply lands there.
+    // The pointer gives the place of the lifted tile, its top left one when it spans several: a
+    // wide tile stays far enough from the right edge. The place is vacant when no other tile
+    // reaches into what the lifted one would cover there.
     Target placeTarget(const PointF& p,int g,int source,int index) const {
         const auto& b=blocks[g];
         const PointF local{p.X-b.bounds.X,std::max(0.f,p.Y-b.bounds.Y-56)};
-        const int under=static_cast<int>(local.Y/step)*across+std::clamp(static_cast<int>(local.X/step),0,across-1);
+        const bool known=source>=0 && source<static_cast<int>(blocks.size()) && index>=0 && index<blocks[source].count;
+        const Span size=known?blocks[source].spans[index]:Span{};
+        const int under=static_cast<int>(local.Y/step)*across+std::clamp(static_cast<int>(local.X/step),0,across-size.across);
         const int own=source==g && index>=0 && index<b.count?b.places[index]:-1;
         Target result{g,index};
         if (under==own) return result;
-        result.vacant=std::find(b.places.begin(),b.places.end(),under)==b.places.end();
+        result.vacant=true;
+        for (int i=0;i<b.count && result.vacant;++i)
+            result.vacant=(source==g && i==index) || !overlap(under,size,b.places[i],b.spans[i],across);
         result.slot=result.vacant?under:insertion(local,across,step,own);
         result.before=static_cast<int>(std::count_if(b.places.begin(),b.places.end(),
             [&result](int place) {return place<result.slot;}));
@@ -625,11 +718,12 @@ struct Board {
         } else lifted=lift(source,index);
         if (to.fresh) lines.insert(lines.begin()+to.row,vector<Tile>{});
         lines[to.row].insert(lines[to.row].begin()+(to.fresh?0:column),std::move(lifted));
-        for (size_t row=to.row;static_cast<int>(lines[row].size())>across;++row) {
-            if (row+1==lines.size()) lines.emplace_back();
-            lines[row+1].insert(lines[row+1].begin(),std::move(lines[row].back()));
-            lines[row].pop_back();
-        }
+        for (size_t row=to.row;row<lines.size() && overfull(lines,row,across);++row)
+            do {
+                if (row+1==lines.size()) lines.emplace_back();
+                lines[row+1].insert(lines[row+1].begin(),std::move(lines[row].back()));
+                lines[row].pop_back();
+            } while (overfull(lines,row,across));
         auto& tiles=groups[to.destination].tiles;
         tiles=join(std::move(lines),across);
         return !within || !std::equal(tiles.begin(),tiles.end(),before.begin(),before.end(),

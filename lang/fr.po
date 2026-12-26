@@ -361,6 +361,12 @@ msgstr "Double-cliquez pour changer l’image"
 msgid "Zoom"
 msgstr "Zoom"
 
+msgid "Width"
+msgstr "Largeur"
+
+msgid "Height"
+msgstr "Hauteur"
+
 msgid "Label text"
 msgstr "Texte du libellé"
 
