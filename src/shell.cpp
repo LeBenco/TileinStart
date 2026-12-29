@@ -21,6 +21,7 @@
 #include <type_traits>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
 
 namespace tis {
@@ -365,41 +366,129 @@ std::vector<StartGroup> parseStartLayout(const wstring& xml,const vector<App>& c
     } catch (...) { return {}; }
     return result;
 }
-// Mirrors the Windows Start tile groups by calling the native layout engine directly
-// (same component Export-StartLayout uses), in-process, without PowerShell. Returns the
-// named groups with their tiles and folders. Empty when the engine is unavailable or
-// has no tile groups (Windows 11 without a legacy Start), so the caller falls back.
-std::vector<StartGroup> importStartGroups(const vector<App>& catalog) {
-    std::vector<StartGroup> result;
+// Both versions export the whole menu in one call. Parse into temporaries so a
+// failed read cannot mix half a layout with the fallback Shell observations.
+bool readStartPins(const wstring& text,Snapshot& result) {
+    const auto first=text.find_first_not_of(L" \r\n\t");
+    if (first==wstring::npos) return false;
+    vector<App> pins;
+    vector<StartGroup> groups;
+    Ids seen;
+    const auto add=[&](const App& app) {
+        if (!app.id.empty() && seen.insert(app.id).second) pins.push_back(app);
+    };
+    if (text[first]==L'<') {
+        groups=parseStartLayout(text,result.catalog);
+        for (const auto& group:groups) for (const auto& tile:group.tiles) {
+            add(tile.app);
+            for (const auto& child:tile.tiles) add(child.app);
+        }
+    } else if (text[first]==L'{') {
+        using namespace winrt::Windows::Data::Json;
+        try {
+            const auto list=JsonObject::Parse(winrt::hstring{text}).GetNamedArray(L"pinnedList");
+            for (const auto& value:list) {
+                const auto entry=value.GetObject();
+                if (entry.HasKey(L"secondaryTile")) continue;
+                wstring id;
+                if (entry.HasKey(L"desktopAppLink")) {
+                    const wstring link=entry.GetNamedString(L"desktopAppLink").c_str();
+                    if (link.empty()) return false;
+                    id=resolveLink(link,result.catalog).id;
+                } else if (entry.HasKey(L"desktopAppId")) id=entry.GetNamedString(L"desktopAppId").c_str();
+                else if (entry.HasKey(L"packagedAppId")) id=entry.GetNamedString(L"packagedAppId").c_str();
+                else return false;
+                if (id.empty()) return false;
+                // Provisioned placeholders can be pinned before the app is installed.
+                const auto found=std::find_if(result.catalog.begin(),result.catalog.end(),
+                    [&](const App& app){return same(app.id,id);});
+                if (found!=result.catalog.end()) add(*found);
+            }
+        } catch (const winrt::hresult_error&) {return false;}
+    }
+    if (pins.empty()) return false;
+    Ids absent;
+    for (const auto& app:result.catalog) if (!seen.count(app.id)) absent.insert(app.id);
+    result.knownUnpinned=std::move(absent);
+    result.pinned=std::move(pins);
+    result.startGroups=std::move(groups);
+    result.exported=true;
+    return true;
+}
+
+namespace {
+wstring exportLayout() {
+    if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return {};
+    const auto apartment=wil::scope_exit([]{RoUninitialize();});
     ComPtr<IStartLayoutCmdlet> cmd;
     if (FAILED(CoCreateInstance(CLSID_StartLayoutCmdlet,nullptr,CLSCTX_INPROC_SERVER,
             IID_IStartLayoutCmdlet,reinterpret_cast<void**>(cmd.GetAddressOf()))) || !cmd)
-        return result;
+        return {};
     wchar_t tmp[MAX_PATH]{};
-    if (!GetTempPathW(ARRAYSIZE(tmp),tmp)) return result;
-    GUID g{}; CoCreateGuid(&g);
+    const auto length=GetTempPathW(ARRAYSIZE(tmp),tmp);
+    if (!length || length>=ARRAYSIZE(tmp)) return {};
+    GUID g{};
+    if (FAILED(CoCreateGuid(&g))) return {};
     wchar_t gs[64]{}; StringFromGUID2(g,gs,ARRAYSIZE(gs));
     const std::wstring file=std::wstring(tmp)+L"TileinStart-layout-"+gs+L".xml";
-    if (FAILED(cmd->ExportStartLayout(file.c_str()))) { DeleteFileW(file.c_str()); return result; }
+    const auto cleanup=wil::scope_exit([&]{DeleteFileW(file.c_str());});
+    if (FAILED(cmd->ExportStartLayout(file.c_str()))) return {};
+    return readText(file);
+}
+
+// StartTileData can stop responding in a disconnected session. Overlap the
+// export with enumeration. The worker owns its COM apartment and never uses
+// the caller's handles or catalog, even if it outlives the refresh.
+struct Export {
+    wil::unique_event_nothrow done;
+    wstring text;
+};
+std::shared_ptr<Export> beginExport() {
     try {
-        const auto text=readText(file);
-        DeleteFileW(file.c_str());
-        result=parseStartLayout(text,catalog);
-    } catch (...) { return {}; }
-    placeStartGroups(result);
-    return result;
+        auto job=std::make_shared<Export>();
+        if (FAILED(job->done.create())) return {};
+        std::thread([job] {
+            try { job->text=exportLayout(); }
+            catch (...) { OutputDebugStringW(L"Tile in Start: layout export failed.\n"); }
+            job->done.SetEvent();
+        }).detach();
+        return job;
+    } catch (const std::exception&) {return {};}
+}
+bool finishExport(std::shared_ptr<Export>& job,HANDLE cancel,ULONGLONG begin,Snapshot& result) {
+    if (!job) return false;
+    constexpr DWORD budget=8000; // Includes catalog enumeration, which runs concurrently.
+    const auto elapsed=GetTickCount64()-begin;
+    const auto remaining=elapsed<budget?budget-static_cast<DWORD>(elapsed):0U;
+    HANDLE wake[]={cancel,job->done.get()};
+    DWORD which=0;
+    // When Start is unresponsive its context menus can hang too. Retain one
+    // pending export for the next refresh instead of asking the Shell again.
+    if (CoWaitForMultipleHandles(0,remaining,ARRAYSIZE(wake),wake,&which)!=S_OK || which!=1) {
+        result.error=WaitForSingleObject(cancel,0)==WAIT_OBJECT_0 ?
+            N_(L"Reading canceled") : N_(L"Windows pins unavailable");
+        return false;
+    }
+    const auto completed=std::move(job);
+    return readStartPins(completed->text,result);
+}
 }
 // Pins are read inside this process. No other program is started.
 Snapshot refresh(HANDLE cancel,CatalogReady publish) {
     Snapshot result;
     const auto begin=GetTickCount64();
+    static thread_local std::shared_ptr<Export> job;
+    if (!job) job=beginExport();
     ShellItems entries;
     ProgramTargets targets;
     try { result.catalog=enumerate(entries,targets,cancel); }
     catch (...) { OutputDebugStringW(L"Tile in Start: AppsFolder enumeration failed.\n"); }
     try { collectPrograms(result.catalog,cancel,publish,targets); }
     catch (...) { OutputDebugStringW(L"Tile in Start: incomplete program catalog.\n"); }
-    shellPins(result,entries,cancel);
+    if (WaitForSingleObject(cancel,0)!=WAIT_TIMEOUT) result.error=N_(L"Reading canceled");
+    else if (!finishExport(job,cancel,begin,result)) {
+        if (result.error.empty()) shellPins(result,entries,cancel);
+    } else if (!result.startGroups.empty()) placeStartGroups(result.startGroups);
     result.elapsed=static_cast<DWORD>(GetTickCount64()-begin);
     return result;
 }

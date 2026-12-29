@@ -369,6 +369,13 @@ static void checkStartLayout() {
     const auto& paint=groups[1].tiles[0];
     assert(paint.app.id==L"Contoso.Paint" && paint.width==1 && paint.height==1 && paint.column==1 && paint.row==3);
     assert(parseStartLayout(L"<broken",apps).empty());
+    Snapshot pinsRead;
+    pinsRead.catalog=apps;
+    const bool xmlRead=readStartPins(xml,pinsRead);
+    assert(xmlRead && pinsRead.exported && pinsRead.startGroups.size()==2);
+    assert(pinsRead.pinned.size()==4 && pinsRead.knownUnpinned.empty());
+    assert(pinsRead.pinned[0].id==apps[2].id && pinsRead.pinned[1].id==apps[1].id);
+    assert(pinsRead.pinned[2].id==apps[0].id && pinsRead.pinned[3].id==apps[3].id);
     // The model then orders the tiles of the folder as Windows shows them.
     Layout adopted;
     adopted.adopt(groups);
@@ -376,6 +383,42 @@ static void checkStartLayout() {
     const auto& made=adopted.groups[0].tiles[0];
     assert(made.title==L"Office" && made.children.size()==2 && made.children[0].app.id==L"Contoso.Word" && made.children[1].app.id==L"Contoso.Sheet");
     std::cout << "PASS Windows 10 Start layout: groups, folders, sizes, unknown tiles\n";
+
+    pinsRead.catalog[2].link=LR"(C:\Menu\Sheet.lnk)";
+    const wstring json=LR"({"pinnedList":[
+        {"desktopAppId":"contoso.WORD"},{"packagedAppId":"Contoso.Mail_x!App"},
+        {"packagedAppId":"Unavailable!App"},{"secondaryTile":{}},
+        {"desktopAppLink":"C:\\Menu\\Sheet.lnk"},{"desktopAppId":"Contoso.Sheet"}]})";
+    const bool jsonRead=readStartPins(json,pinsRead);
+    assert(jsonRead && pinsRead.startGroups.empty());
+    assert(pinsRead.pinned.size()==3 && pinsRead.pinned[0].id==apps[1].id &&
+           pinsRead.pinned[1].id==apps[0].id && pinsRead.pinned[2].id==apps[2].id);
+    assert(pinsRead.knownUnpinned==Ids{apps[3].id});
+    for (const auto* bad:{L"",L"<broken",L"{",L"{}",LR"({"pinnedList":[]})",
+                         LR"({"pinnedList":[{"desktopAppId":"Contoso.Paint"},{"unknown":1}]})",
+                         LR"({"pinnedList":[{"desktopAppId":"Contoso.Paint"},{"desktopAppLink":null}]})"}) {
+        const bool accepted=readStartPins(bad,pinsRead);
+        assert(!accepted);
+        assert(pinsRead.pinned.size()==3 && pinsRead.pinned.front().id==apps[1].id &&
+               pinsRead.knownUnpinned==Ids{apps[3].id});
+    }
+    Layout local;
+    const bool imported=local.sync(pinsRead.pinned,&pinsRead.knownUnpinned);
+    assert(imported);
+    local.groups[0].tiles[0].title=L"Custom";
+    local.remove(0,apps[0].id);
+    const bool changed=local.sync(pinsRead.pinned,&pinsRead.knownUnpinned);
+    const auto* removedTile=local.find(apps[0].id);
+    assert(!changed && !removedTile);
+    const bool removed=readStartPins(LR"({"pinnedList":[{"desktopAppId":"Contoso.Word"},{"desktopAppId":"Contoso.Sheet"}]})",pinsRead);
+    const bool unpinned=local.sync(pinsRead.pinned,&pinsRead.knownUnpinned);
+    assert(removed && unpinned);
+    const bool restored=readStartPins(json,pinsRead);
+    const bool repinned=local.sync(pinsRead.pinned,&pinsRead.knownUnpinned);
+    assert(restored && repinned);
+    assert(local.groups.size()==2 && local.groups[1].name==L"New" && local.groups[1].tiles.size()==1);
+    assert(local.groups[1].tiles.front().app.id==apps[0].id && local.groups[0].tiles.front().title==L"Custom");
+    std::cout << "PASS Windows 11 Start pins: order, identities, atomic fallback, local edits and repinning\n";
 }
 static void checkSettingsSearch() {
     using namespace tis;

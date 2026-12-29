@@ -515,24 +515,15 @@ void apply() {
     failure=snapshot.error;
     if (!snapshot.catalog.empty()) catalog=std::move(snapshot.catalog);
     if (failure.empty()) {
-        bool anyTile=false;
-        for (const auto& g:layout.groups) if (!g.tiles.empty()) { anyTile=true; break; }
-        bool imported=false;
-        if (!anyTile && !catalog.empty()) {
-            // Empty menu: mirror the Windows Start tile groups (native engine, no PowerShell).
-            // Returns nothing on Windows 11 without a legacy Start, so we fall back below.
-            const auto groups=importStartGroups(catalog);
-            if (!groups.empty()) {
-                layout.adopt(groups);
-                layout.initialized=true;
-                imported=true;
-                save();
-            }
-        }
-        if (!imported && layout.sync(snapshot.pinned,&snapshot.knownUnpinned)) save();
+        if (!snapshot.startGroups.empty() && std::none_of(layout.groups.begin(),layout.groups.end(),
+                [](const Group& group){return !group.tiles.empty();})) {
+            layout.adopt(snapshot.startGroups);
+            layout.initialized=true;
+            save();
+        } else if (layout.sync(snapshot.pinned,&snapshot.knownUnpinned)) save();
         icons();
     }
-    trace(L"shell-pins\t"+to_wstring(snapshot.knownUnpinned.size()));
+    trace(wstring(snapshot.exported?L"layout-pins\t":L"shell-pins\t")+to_wstring(snapshot.knownUnpinned.size()));
     trace(L"export\t"+to_wstring(snapshot.elapsed)+L"\t"+to_wstring(snapshot.pinned.size())+L"\t"+
           to_wstring(catalog.size())+L"\t"+failure);
     snapshot={};

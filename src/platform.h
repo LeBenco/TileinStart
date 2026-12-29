@@ -22,9 +22,11 @@ void stopListening();
 RECT startRect();
 struct Snapshot {
     vector<App> catalog, pinned;
+    vector<StartGroup> startGroups; // Windows 10, for the initial import only.
     Ids knownUnpinned; // Apps that Windows reports as not pinned.
     wstring error;
     DWORD elapsed=0;
+    bool exported=false;
 };
 struct ProgramCatalog {
     vector<App> apps;
@@ -33,9 +35,8 @@ struct ProgramCatalog {
 };
 using CatalogReady=void(*)(std::shared_ptr<const ProgramCatalog>);
 Snapshot refresh(HANDLE cancel,CatalogReady publish=nullptr);
-// Windows Start tile groups, named and ordered, read natively (no PowerShell). Empty when
-// unavailable or when Windows has no tile groups (Windows 11 without a legacy Start).
-vector<StartGroup> importStartGroups(const vector<App>& catalog);
+// Read the XML or JSON export as one snapshot. On failure leave it to the Shell.
+bool readStartPins(const wstring& text,Snapshot& result);
 // The groups an exported Start layout describes, in the order of the document. Folders keep
 // their tiles. Unknown applications and tiles this menu cannot show are left out.
 vector<StartGroup> parseStartLayout(const wstring& xml,const vector<App>& catalog);
