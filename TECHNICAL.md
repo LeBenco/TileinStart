@@ -1,0 +1,77 @@
+# Tile in Start technical notes
+
+See the [README](README.md) for normal installation and use.
+
+## Installation and trust
+
+The [setup program](packaging/setup.cpp) contains the x64 MSIX package and the public certificate used to verify its signature. The [release page](https://github.com/LeBenco/TileinStart/releases/latest) also provides the two files separately.
+
+**Trust applies to the whole computer.** Windows will accept other packages signed with the same certificate. Only approve it if you trust the publisher. The SHA-1 thumbprint shown by setup for the project’s signing certificate is `8506E69A9C96FD3C2FC9E99FDA620B98D0884E4A`.
+
+If the certificate is missing from the computer’s **Trusted People** store, setup asks for permission. Only adding the certificate requires administrator rights. Setup then closes any running copy of the package, installs or updates it for the current user and starts the app. Updates using the same trusted certificate skip the prompt.
+
+On Windows 10 versions 1809 through 1909, enable **Sideload apps** under **Settings → Update & Security → For developers** first. Windows or antivirus software may flag the unfamiliar installer.
+
+### Manual installation
+
+To install the MSIX directly, download it and its matching `TileinStart-devcert.cer`. Verify the thumbprint before trusting the certificate. From the download folder, run this once in an elevated PowerShell window.
+
+```powershell
+Import-Certificate -FilePath .\TileinStart-devcert.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+```
+
+Close Tile in Start. In a regular PowerShell window, substitute the downloaded package’s version for `<version>`.
+
+```powershell
+Add-AppxPackage -Path .\TileinStart_<version>_x64.msix
+```
+
+### Removal
+
+Uninstall Tile in Start from Windows Settings or run `Get-AppxPackage Benco.TileinStart | Remove-AppxPackage` for the current user.
+
+Removing the app leaves the machine’s trust decision in place. If no other user or package needs the certificate, remove it in an elevated PowerShell window after checking its thumbprint.
+
+```powershell
+Remove-Item Cert:\LocalMachine\TrustedPeople\8506E69A9C96FD3C2FC9E99FDA620B98D0884E4A
+```
+
+Keep `%LOCALAPPDATA%\TileinStart\layout.json` to reuse your layout. Delete the remaining `TileinStart` folder only if you also want to discard the settings, local translations and logs.
+
+## Build and test
+
+Use Visual Studio 2022 Build Tools with MSVC x64 and a Windows 10 or 11 SDK. The project uses C++17, Win32 and GDI+, with a statically linked runtime. [build.cmd](build.cmd) locates the toolchain and sets up the x64 environment. The reference build uses MSVC 14.44 and SDK 10.0.19041.0.
+
+Run these commands from the repository root in Command Prompt.
+
+| Command | Result |
+| --- | --- |
+| `build.cmd` | Builds the standalone `out\TileinStart.exe`. Running it opens settings. No certificate is required. |
+| `build.cmd test` | Rebuilds the app and runs model and off-screen rendering tests. Keep Windows animations enabled. |
+| `build.cmd ui` | Builds the app and the UI test driver. Run the tests separately in a VM. |
+| `packaging\pack.cmd` | Packages the existing executable, signs the MSIX and builds the installer. Run after building the app. |
+
+### Signing a local build
+
+[pack.cmd](packaging/pack.cmd) looks for a code-signing certificate with subject `CN=Benco` in `Cert:\CurrentUser\My`, matching the publisher in [AppxManifest.xml](packaging/AppxManifest.xml). It creates a self-signed certificate if needed. The private key stays in the signing user’s certificate store. Only the public certificate is exported to `out\TileinStart-devcert.cer`.
+
+A newly generated certificate has its own thumbprint, even with the same publisher name. Compare the certificate exported by the script with the signer of the MSIX, especially if several certificates match. A test machine must trust that specific certificate to install the local package. Reuse the same signing key when testing updates.
+
+The manifest supplies the version and architecture for the MSIX and setup filenames. The package includes a second copy of the executable under `signin\` so [the startup task](src/signin.cpp) can launch it silently. Standalone builds use the current user’s Run key with `--hidden` instead.
+
+### VM tests
+
+Use an unlocked Hyper-V test VM with PowerShell Direct. Save the [guest credentials](tests/ui/Guest.ps1) with `Export-Clixml` at `<CredentialRoot>\<VM>\guest-credential.xml`. Pass `-CredentialRoot` to specify the parent directory. In PowerShell, replace `TestVM` with the VM name.
+
+- After `build.cmd ui`, run [`.\tests\ui\Run-UiTests.ps1 -VM TestVM`](tests/ui/Run-UiTests.ps1). The driver controls the VM’s mouse and keyboard using isolated app profiles.
+- After packaging, run [`.\tests\ui\Run-PackageTest.ps1 -VM TestVM`](tests/ui/Run-PackageTest.ps1) for installation, launch and removal. Keep an older MSIX in `out\` to test upgrades. The optional `-SignIn` restarts the VM and requires automatic sign-in.
+
+### GitHub Actions
+
+- [Tests](.github/workflows/tests.yml) runs on demand or during a release. It runs the off-screen tests, builds the MSIX and setup, and checks Chocolatey installation and removal.
+- [Release](.github/workflows/release.yml) runs when you push a version tag or select an existing tag manually. It checks the tag against the executable and manifest, then signs the MSIX built from the tested executable using the publisher’s PFX from GitHub Actions secrets. It verifies the signature and publishes the files, [release notes](CHANGELOG.md) and `TileinStart-update.txt` with the package size and SHA-256 hash.
+- [Chocolatey](.github/workflows/chocolatey.yml) packages and tests a published release on demand. Submission is optional.
+
+## Translations
+
+Copy [lang/fr.po](lang/fr.po) to `%LOCALAPPDATA%\TileinStart\lang`. For another language, rename the copy using its language tag, such as `de.po`. Edit the `msgstr` entries, save as UTF-8 and restart Tile in Start. User files take precedence over bundled translations. Windows supplies its own language for system dialogs and Shell commands.
