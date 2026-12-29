@@ -1,4 +1,5 @@
-#include "platform.h"
+#include "app_paths.h"
+#include <wil/resource.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -92,16 +93,21 @@ bool console(const wstring& path) {
     const auto type=SHGetFileInfoW(path.c_str(),0,nullptr,0,SHGFI_EXETYPE);
     return type && !HIWORD(type);
 }
+constexpr wchar_t appPaths[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths";
+wstring registeredPath(HKEY root,const wstring& key) {
+    wchar_t path[1024]{};
+    DWORD size=sizeof(path);
+    if (RegGetValueW(root,key.c_str(),nullptr,RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ,
+                     nullptr,path,&size)!=ERROR_SUCCESS) return {};
+    PathUnquoteSpacesW(path);
+    return path;
+}
 // An application can register the name that starts it, such as "chrome", wherever it is installed.
 wstring registered(const wstring& name) {
-    const auto key=L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\"+name+(*PathFindExtensionW(name.c_str())?L"":L".exe");
+    const auto key=wstring(appPaths)+L"\\"+name+(*PathFindExtensionW(name.c_str())?L"":L".exe");
     for (const HKEY root:{HKEY_CURRENT_USER,HKEY_LOCAL_MACHINE}) {
-        wchar_t path[1024]{};
-        DWORD size=sizeof(path)-sizeof(wchar_t);
-        if (RegGetValueW(root,key.c_str(),nullptr,RRF_RT_REG_SZ,nullptr,path,&size)==ERROR_SUCCESS && path[0]) {
-            PathUnquoteSpacesW(path);
-            return path;
-        }
+        auto path=registeredPath(root,key);
+        if (!path.empty()) return path;
     }
     return {};
 }
@@ -156,6 +162,30 @@ bool resolve(const wstring& typed,Command& command) {
     command.terminal=console(command.program.empty()?command.file:command.program);
     return true;
 }
+}
+
+vector<App> registeredPrograms(HANDLE cancel,HKEY user,HKEY machine) {
+    vector<App> apps;
+    Ids seen;
+    for (const auto root:{user,machine}) {
+        wil::unique_hkey paths;
+        if (RegOpenKeyExW(root,appPaths,0,KEY_READ,paths.put())!=ERROR_SUCCESS) continue;
+        for (DWORD i=0;WaitForSingleObject(cancel,0)==WAIT_TIMEOUT;++i) {
+            wchar_t key[256]{};
+            DWORD length=ARRAYSIZE(key);
+            if (RegEnumKeyExW(paths.get(),i,key,&length,nullptr,nullptr,nullptr,nullptr)!=ERROR_SUCCESS) break;
+            if (length<=4 || !ending(key,L".exe") || seen.count(key)) continue;
+            const auto path=registeredPath(paths.get(),key);
+            // Exclude command lines, aliases for another executable and network paths.
+            if (place(path)!=Place::Here || !same(PathFindFileNameW(path.c_str()),key)) continue;
+            const auto attrs=GetFileAttributesW(path.c_str());
+            constexpr DWORD skipped=DWORD{FILE_ATTRIBUTE_DIRECTORY}|DWORD{FILE_ATTRIBUTE_HIDDEN};
+            if (attrs==INVALID_FILE_ATTRIBUTES || (attrs&skipped)) continue;
+            seen.insert(key);
+            apps.push_back({L"file:"+path,fs::path(path).stem().wstring(),path});
+        }
+    }
+    return apps;
 }
 
 bool opensTerminal(const App& app) {return app.id.rfind(Terminal,0)==0;}

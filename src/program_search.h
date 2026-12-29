@@ -137,7 +137,15 @@ struct Search : TextField {
         // A better match can arrive later. Only preserve an explicit choice.
         const auto id=keepSelection && navigated && !rows.empty()?rows[selected].id:wstring{};
         rows=match(apps,query);
-        rows.insert(rows.end(),more.begin(),more.end());
+        for (const auto& extra:more) {
+            // A bare registered name already has a pinnable application row.
+            // Keep explicit commands with arguments and full paths.
+            if (isCommand(extra) && !extra.link.empty() &&
+                std::any_of(rows.begin(),rows.end(),[&](const App& app) {
+                    return same(app.link,extra.link) && same(app.name,extra.name);
+                })) continue;
+            rows.push_back(extra);
+        }
         auto it=rows.end();
         if (!id.empty()) {
             it=std::find_if(rows.begin(),rows.end(),[&id](const App& app){return same(app.id,id);});

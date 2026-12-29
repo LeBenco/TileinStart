@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "app_paths.h"
 #include "sidebar_menu.h"
 #include "start_actions.h"
 #include "language.h"
@@ -67,7 +68,7 @@ wstring bestShortcut(IShellItem2* props,const PROPERTYKEY& key) {
     return path;
 }
 using ShellItems=std::map<wstring,ComPtr<IShellItem>,Insensitive>;
-vector<App> enumerate(ShellItems& entries, HANDLE cancel) {
+vector<App> enumerate(ShellItems& entries,ProgramTargets& targets,HANDLE cancel) {
     vector<App> list;
     ComPtr<IShellItem> folder;
     ComPtr<IEnumShellItems> items;
@@ -86,17 +87,19 @@ vector<App> enumerate(ShellItems& entries, HANDLE cancel) {
         if (SUCCEEDED(props->GetString(PKEY_AppUserModel_ID,&p))) a.id=owned(p);
         if (a.id.empty() && SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING,&p))) a.id=owned(p);
         if (hasBest) a.link=bestShortcut(props.Get(),best);
-        if (!a.id.empty() && entries.emplace(a.id,std::move(item)).second) list.push_back(std::move(a));
+        if (a.id.empty() || !entries.emplace(a.id,std::move(item)).second) continue;
+        if (SUCCEEDED(props->GetString(PKEY_Link_TargetParsingPath,&p))) targets.emplace(owned(p),a);
+        list.push_back(std::move(a));
     }
     std::sort(list.begin(),list.end(),[](auto& a,auto& b){return Insensitive{}(a.name,b.name);});
     return list;
 }
 // AppsFolder already contains packaged and system apps. Some classic
 // shortcuts only appear in the user's or the shared Start menu tree.
-void publishPrograms(const vector<App>& apps,HANDLE cancel,CatalogReady publish) {
+void collectPrograms(vector<App>& apps,HANDLE cancel,CatalogReady publish,ProgramTargets& targets) {
     auto programs=std::make_shared<ProgramCatalog>();
     programs->apps=apps;
-    if (!apps.empty()) publish(std::make_shared<const ProgramCatalog>(*programs));
+    if (publish && !apps.empty()) publish(std::make_shared<const ProgramCatalog>(*programs));
     std::map<wstring,wstring,Insensitive> links;
     Ids ids;
     for (const auto& app:apps) {
@@ -135,11 +138,19 @@ void publishPrograms(const vector<App>& apps,HANDLE cancel,CatalogReady publish)
             auto app=resolveLink(file.native(),apps);
             if (app.id.empty()) continue;
             programs->folders.try_emplace(app.id,parents);
-            if (ids.insert(app.id).second) programs->apps.push_back(std::move(app));
+            if (!ids.insert(app.id).second) continue;
+            ComPtr<IShellItem2> shortcut;
+            PWSTR target=nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(file.c_str(),nullptr,IID_PPV_ARGS(&shortcut))) &&
+                SUCCEEDED(shortcut->GetString(PKEY_Link_TargetParsingPath,&target))) targets.emplace(owned(target),app);
+            programs->apps.push_back(std::move(app));
         }
     }
+    const auto registered=registeredPrograms(cancel);
+    if (WaitForSingleObject(cancel,0)!=WAIT_TIMEOUT) return;
+    mergeRegisteredPrograms(apps,programs->apps,targets,registered);
     programs->complete=true;
-    publish(std::move(programs));
+    if (publish) publish(std::move(programs));
 }
 
 enum class PinState : unsigned char { Unknown, Pinned, Unpinned };
@@ -211,7 +222,14 @@ void shellPins(Snapshot& result, const ShellItems& entries, HANDLE cancel) {
             result.error=N_(L"Reading canceled");
             return;
         }
-        auto scan=scanPins(entries.at(app.id).Get(),pinWord,unpinWord);
+        // Extra shortcuts and registered executables have no AppsFolder item.
+        // Only a Shell unpin action is evidence that Windows pinned them.
+        const auto entry=entries.find(app.id);
+        ComPtr<IShellItem> item;
+        if (entry!=entries.end()) item=entry->second;
+        else if (app.link.empty() ||
+                 FAILED(SHCreateItemFromParsingName(app.link.c_str(),nullptr,IID_PPV_ARGS(&item)))) continue;
+        auto scan=scanPins(item.Get(),pinWord,unpinWord);
         if (scan.byVerb==PinState::Pinned) {
             labels.remember(Action::Unpin,scan.text);
             result.pinned.push_back(app);
@@ -221,6 +239,7 @@ void shellPins(Snapshot& result, const ShellItems& entries, HANDLE cancel) {
     }
     // Windows 10: the leading word tells a pinned item (unpin label) from an unpinned one.
     for (const auto& p : ambiguous) {
+        if (!entries.count(p.app->id) && !same(p.word,unpinWord) && !same(p.word,pinWord)) continue;
         const bool pinned=(!unpinWord.empty() && same(p.word,unpinWord)) ||
                           (unpinWord.empty() && !pinWord.empty() && !same(p.word,pinWord));
         if (pinned) { labels.remember(Action::Unpin,p.text); result.pinned.push_back(*p.app); }
@@ -375,12 +394,11 @@ Snapshot refresh(HANDLE cancel,CatalogReady publish) {
     Snapshot result;
     const auto begin=GetTickCount64();
     ShellItems entries;
-    try { result.catalog=enumerate(entries,cancel); }
+    ProgramTargets targets;
+    try { result.catalog=enumerate(entries,targets,cancel); }
     catch (...) { OutputDebugStringW(L"Tile in Start: AppsFolder enumeration failed.\n"); }
-    if (publish) {
-        try {publishPrograms(result.catalog,cancel,publish);}
-        catch (...) { OutputDebugStringW(L"Tile in Start: incomplete program catalog.\n"); }
-    }
+    try { collectPrograms(result.catalog,cancel,publish,targets); }
+    catch (...) { OutputDebugStringW(L"Tile in Start: incomplete program catalog.\n"); }
     shellPins(result,entries,cancel);
     result.elapsed=static_cast<DWORD>(GetTickCount64()-begin);
     return result;
@@ -763,6 +781,11 @@ bool nativeIcon(const App& app,wstring& file,int& index) {
         index=0;
         return !file.empty();
     }
+    if (same(PathFindExtensionW(app.link.c_str()),L".exe")) {
+        file=app.link;
+        index=0;
+        return true;
+    }
     ComPtr<IShellLinkW> link;
     ComPtr<IPersistFile> persist;
     if (FAILED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link))) ||
@@ -780,7 +803,7 @@ bool nativeIcon(const App& app,wstring& file,int& index) {
 // A shortcut whose icon was replaced names an icon elsewhere than its target. The
 // target is then what "default" means for it.
 bool replacedIcon(const App& app,wstring& target) {
-    if (app.link.empty()) return false;
+    if (app.link.empty() || !same(PathFindExtensionW(app.link.c_str()),L".lnk")) return false;
     ComPtr<IShellLinkW> link;
     ComPtr<IPersistFile> persist;
     if (FAILED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link))) ||

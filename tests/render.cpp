@@ -1,5 +1,6 @@
 // Render using the same view as the executable without installing a hook or displaying any windows.
 #include "../src/main.cpp"
+#include "../src/app_paths.h"
 #include "../src/start_actions.h"
 #include <functional>
 #include <iostream>
@@ -68,6 +69,28 @@ static void checkSearch() {
     assert(search.rows[search.selected].id==L"vscode");
     search.filter(updated,L"zzz",false);
     assert(search.rows.empty() && search.first==0 && search.selected==0);
+    // An executable registered for the user without a shortcut must remain a
+    // pinnable application even when the complete name is also a command.
+    const wstring exe=L"C:\\Users\\Test\\AppData\\Local\\FileSpacer\\FileSpacer.exe";
+    const App registered{L"file:"+exe,L"FileSpacer",exe};
+    vector<App> candidates,all;
+    mergeRegisteredPrograms(candidates,all,{},{registered});
+    assert(all.size()==1 && candidates.size()==1 && candidates.front().link==exe);
+    for (const auto* query:{L"file",L"filespacer",L"file spacer"}) {
+        search.filter(all,query,false);
+        assert(search.count()==1 && search.rows.front().id==registered.id);
+    }
+    search.filter({registered},L"filespacer",false,{{L"command:filespacer",L"filespacer",exe}});
+    assert(search.count()==1 && !isCommand(search.rows.front()));
+    search.filter({registered},L"filespacer /new",false,{{L"command:filespacer /new",L"filespacer /new",exe}});
+    assert(search.count()==1 && isCommand(search.rows.front()));
+    const App link{L"FileSpacer.FileSpacer",L"Files",L"C:\\Menu\\FileSpacer.lnk"};
+    all={link};
+    candidates.clear();
+    mergeRegisteredPrograms(candidates,all,{{exe,link}},{registered});
+    assert(all.size()==1 && candidates.size()==1 && candidates.front().id==link.id);
+    mergeRegisteredPrograms(candidates,all,{{exe,link}},{registered});
+    assert(all.size()==1 && candidates.size()==1);
     std::cout << "PASS application search, accents, word order, ID, ranking, paging and refresh\n";
 }
 
