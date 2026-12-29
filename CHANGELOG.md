@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1
+
+- Tile in Start now reads Windows pins in a single background export while it loads the app list. This speeds up the first import and subsequent refreshes.
+- Search and **All apps** now include desktop apps registered for your account or for all users, even when they have no Start menu shortcut. For example, searching for either “FileSpacer” or “File Spacer” finds FileSpacer.
+- Menu text now uses ClearType when it is enabled in Windows.
+
 ## 1.2.0
 
 - A tile can span up to three places each way, in a group and in a folder: **Width** and **Height** in **Customize tile**. A larger tile allows a larger zoom of its icon.
