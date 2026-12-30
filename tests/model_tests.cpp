@@ -123,7 +123,7 @@ int main() {
     l.groups.push_back({L"Work",{}});
     l.move(0,1,1,0);
     auto& t=l.groups[1].tiles[0];
-    l.style.columns=5; l.style.tint=0x235567; l.style.zoom=115; l.style.blur=35; l.style.animation=Animation::FadeAndSlide; l.style.updates=true; t.opacity=40; t.labels=Always; t.x=-19; t.y=47; t.scale=175; t.color=0x123456; t.title=L"Spaces \"œ\""; t.image=L"D:\\photo.png"; t.imageIndex=-7; t.replacePlate=1; l.style.replacePlate=true; l.style.scrollVertical=false;
+    l.style.columns=5; l.style.tint=0x235567; l.style.zoom=115; l.style.blur=35; l.style.animation=Animation::FadeAndSlide; l.style.updates=true; l.style.notifications=CountNotifications; t.notifications=ReadNotifications; t.opacity=40; t.labels=Always; t.x=-19; t.y=47; t.scale=175; t.color=0x123456; t.title=L"Spaces \"œ\""; t.image=L"D:\\photo.png"; t.imageIndex=-7; t.replacePlate=1; l.style.replacePlate=true; l.style.scrollVertical=false;
     auto copy=t;
     l.remove(0,L"music");
     assert(!l.sync(list) && !l.find(L"music"));
@@ -165,6 +165,8 @@ int main() {
     assert(l.style.blur==35 && Layout{}.style.blur==0);
     assert(l.style.animation==Animation::FadeAndSlide && Layout{}.style.animation==Animation::Fade);
     assert(l.style.updates && !Layout{}.style.updates);
+    assert(l.style.notifications==CountNotifications && after.notifications==ReadNotifications);
+    assert(Layout{}.style.notifications==NoNotifications && l.groups[2].tiles[0].notifications==UseGlobal);
     assert(l.find(L"TEST!app")==&after);
     l.move(2,0,2,2);
     assert(l.groups[2].tiles[0].app.id==L"New!App");

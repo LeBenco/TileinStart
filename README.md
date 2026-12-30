@@ -36,6 +36,14 @@ Placement is more flexible than in Windows 10. Drag a group by its heading to mo
 
 Right-click a tile, choose **Customize…** and double-click the preview to pick a picture or icon. Keep the source file in place. Tile in Start remembers its path.
 
+### Notifications
+
+Tiles can show the notifications that their apps have left in the notification center of Windows. This is off by default. Under **Tiles → Notifications**, choose **Count** for their number, or **Count and messages** to also read the last one on tiles at least two places wide. Point to a tile to read the last three. A folder adds up those of its tiles.
+
+Right-click a tile and choose **Clear notifications** to remove them, from the notification center too.
+
+Notifications are read on your PC each time the menu opens. They are neither stored nor sent.
+
 ### Language
 
 Tile in Start follows the Windows language and falls back to English. Choose English or French under **General → Language**. You can also [add a translation](TECHNICAL.md#translations).

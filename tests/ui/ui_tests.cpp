@@ -12,6 +12,9 @@
 #include <shlwapi.h>
 #include <roapi.h>
 #include <tlhelp32.h>
+#include <winrt/Windows.Data.Xml.Dom.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.Notifications.h>
 #include <algorithm>
 #include <set>
 #include <chrono>
@@ -245,7 +248,7 @@ void withControl(WORD code) {
 
 // ---- What the menu says it shows -----------------------------------------------------------
 struct Scene {
-    struct Tile {int group=0,index=0;RECT r{};int skip=0;bool folder=false;wstring id,title;};
+    struct Tile {int group=0,index=0;RECT r{};int skip=0;bool folder=false;wstring id,title;int notifications=0;wstring message;};
     struct Group {int index=0;RECT r{};wstring name;};
     struct Side {wstring name;RECT r{};};
     struct Child {int index=0;RECT r{};bool newRow=false;wstring id,title;};
@@ -302,7 +305,7 @@ Scene parse(const wstring& text) {
         if (f.empty()) continue;
         if (f[0]==L"menu") {scene.visible=n(2)!=0;scene.menu=r(3);scene.offset=n(7);scene.limit=n(8);scene.dragging=n(9)!=0;scene.busy=n(10)!=0;scene.sideways=n(11);scene.reach=n(12);scene.readings=n(13);scene.reading=n(14)!=0;}
         else if (f[0]==L"group") scene.groups.push_back({n(1),r(2),s(6)});
-        else if (f[0]==L"tile") scene.tiles.push_back({n(1),n(2),r(3),n(7),n(8)!=0,s(9),s(10)});
+        else if (f[0]==L"tile") scene.tiles.push_back({n(1),n(2),r(3),n(7),n(8)!=0,s(9),s(10),n(11),s(12)});
         else if (f[0]==L"side") scene.sides.push_back({s(1),r(2)});
         else if (f[0]==L"folder") {scene.folderOpen=true;scene.folder=r(1);scene.folderId=s(5);}
         else if (f[0]==L"child") scene.children.push_back({n(1),r(2),n(6)!=0,s(7),s(8)});
@@ -828,6 +831,36 @@ struct PickerMemory {
         RegDeleteTreeW(key,name);
         if (had) RegRenameKey(key,aside,name);
         RegCloseKey(key);
+    }
+};
+// An application that sends notifications, known to Windows by its identifier only, as one that
+// is not a package registers it. They go to the notification centre without showing on the
+// screen. What it sent and its registration are removed with it.
+struct Announcer {
+    using Centre=winrt::Windows::UI::Notifications::ToastNotificationManager;
+    wstring id,key;
+    explicit Announcer(const wchar_t* sender) : id(sender),key(L"Software\\Classes\\AppUserModelId\\"+id) {
+        const wchar_t name[]=L"Tile in Start test";
+        expect(RegSetKeyValueW(HKEY_CURRENT_USER,key.c_str(),L"DisplayName",REG_SZ,name,sizeof(name))==ERROR_SUCCESS,L"the sender of the notifications cannot be registered");
+    }
+    Announcer(const Announcer&)=delete;
+    Announcer& operator=(const Announcer&)=delete;
+    ~Announcer() {
+        try {Centre::History().Clear(id);}
+        catch (...) {say(L"   the notifications of "+id+L" were not removed");}
+        RegDeleteTreeW(HKEY_CURRENT_USER,key.c_str());
+        RegDeleteTreeW(HKEY_CURRENT_USER,(L"Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\"+id).c_str());
+    }
+    // How many the notification centre holds.
+    unsigned left() const {return Centre::History().GetHistory(id).Size();}
+    void send(const wstring& title,const wstring& body) const {
+        const auto before=left();
+        winrt::Windows::Data::Xml::Dom::XmlDocument text;
+        text.LoadXml(L"<toast><visual><binding template='ToastGeneric'><text>"+title+L"</text><text>"+body+L"</text></binding></visual></toast>");
+        winrt::Windows::UI::Notifications::ToastNotification toast(text);
+        toast.SuppressPopup(true);
+        Centre::CreateToastNotifier(id).Show(toast);
+        until([&] {return left()==before+1;},L"the notification reaches the notification centre",8000);
     }
 };
 // Files made for a test, in a folder of their own: two pictures of different sizes and a note.
@@ -1570,6 +1603,74 @@ void settingsEffects() {
     expect(!english.empty() && english!=french,L"the settings still show \""+english+L"\" after the change of language");
     press(settings,IDCANCEL);
 }
+// An entry of a list, by the keyboard: the list goes to its first entry, then down.
+void chooseEntry(HWND list,int entry) {
+    expect(list && IsWindowVisible(list),L"the list is not shown");
+    input::click(middle(list));
+    input::key(VK_HOME,true);
+    for (int i=0;i<entry;++i) input::key(VK_DOWN,true);
+    input::key(VK_RETURN);
+    until([&] {return SendMessageW(list,CB_GETCURSEL,0,0)==entry;},L"the list chooses its entry",8000);
+}
+// Real notifications, in the notification centre of Windows: nothing shows until the settings ask
+// for them. Then their number is on the tile, with the last message on a wide one, a folder adds
+// up those of its tiles, and a tile can have a setting of its own. Clearing them from the menu of
+// the tile removes them from Windows too, and leaves those of the other tiles.
+void tileNotifications() {
+    const Announcer first(A1),second(B2);
+    first.send(L"First",L"one");
+    first.send(L"Second",L"two");
+    second.send(L"Third",L"three");
+    auto layout=fixture();
+    layout.find(A1)->width=2;
+    layout.merge(1,1,1,0);
+    Menu menu(&layout);
+    wstring folderId;
+    const auto start=menu.settle();
+    for (const auto& tile:start.tiles) if (tile.folder) folderId=tile.id;
+    expect(!folderId.empty(),L"the prepared folder is not on screen");
+    const auto shows=[&](int count,const wstring& message,int inFolder,const wstring& when) {
+        until([&] {
+            const auto now=menu.settle();
+            const auto& tile=now.need(A1);
+            return tile.notifications==count && tile.message==message && now.need(folderId).notifications==inFolder && !now.need(A2).notifications;
+        },when,10000);
+    };
+    shows(0,{},0,L"without a choice of the user, no notification shows");
+    HWND settings=openSettings(menu);
+    selectTab(settings,2);
+    chooseEntry(GetDlgItem(settings,NOTIFICATIONS_CTL),2);
+    saveSettings(settings);
+    until([&] {return menu.saved().style.notifications==ReadNotifications;},L"the choice is saved",8000);
+    menu.show();
+    shows(2,L"Second",1,L"the tile shows two notifications and the last message, and the folder shows one");
+    HWND editor=openEditor(menu,A1);
+    chooseEntry(GetDlgItem(editor,NOTIFICATIONS_CTL),2); // The general setting comes first.
+    press(editor,IDOK);
+    until([&] {return savedTile(menu,A1).notifications==CountNotifications;},L"the choice for the tile is saved",8000);
+    menu.show();
+    shows(2,{},1,L"the tile shows the number alone");
+    // One that comes while the menu is open shows the next time.
+    first.send(L"Fourth",L"four");
+    PostMessageW(menu.window,WM_APP+10,0,0);
+    until([&] {return !menu.scene().visible;},L"the menu hides",8000);
+    menu.show();
+    shows(3,{},1,L"the tile shows the notification that came since");
+    // Under "Customize" and "Remove tile", and at the end of the menu of a folder.
+    const auto clear=[&](const wstring& id,int entry) {
+        input::rightClick(centre(menu.settle().need(id).r));
+        awaitPopup();
+        for (int i=0;i<entry;++i) input::key(VK_DOWN,true);
+        input::key(VK_RETURN);
+    };
+    clear(A1,3);
+    shows(0,{},1,L"the tile shows no notification once they are cleared");
+    until([&] {return first.left()==0;},L"Windows does not have the cleared notifications any more",8000);
+    expect(second.left()==1,L"clearing the notifications of a tile removed those of another");
+    clear(folderId,4);
+    shows(0,{},0,L"the folder shows no notification once they are cleared");
+    until([&] {return second.left()==0;},L"Windows does not have the notifications of the folder any more",8000);
+}
 // No text is cut in the settings or in the editors, in French and in English.
 void dialogTexts() {
     for (const auto language:{L"fr",L"en"}) {
@@ -2063,7 +2164,7 @@ struct Case {const wchar_t* name;void (*run)();};
 const Case cases[]={
     {L"first-launch",firstLaunch},{L"fixture",fixtureShown},{L"reorder",reorderInGroup},{L"move-to-group",moveToGroup},
     {L"empty-place",emptyPlace},{L"folder",folder},{L"remove",removeTile},{L"search",search},{L"search-launch",searchLaunch},{L"typed-path",openTypedPath},
-    {L"launch",launchApplication},{L"settings",settingsTabs},{L"settings-effects",settingsEffects},{L"background",backgroundFollows},{L"background-blur",backgroundBlur},{L"menu-animation",menuAnimation},{L"dialog-texts",dialogTexts},
+    {L"launch",launchApplication},{L"settings",settingsTabs},{L"settings-effects",settingsEffects},{L"notifications",tileNotifications},{L"background",backgroundFollows},{L"background-blur",backgroundBlur},{L"menu-animation",menuAnimation},{L"dialog-texts",dialogTexts},
     {L"wheel",wheelScroll},{L"scrolling",scrolling},{L"drag-past-screen",dragPastTheScreen},{L"tile-editor",tileEditor},
     {L"tile-size",tileSize},{L"tile-size-move",moveSizedTile},{L"tile-size-folder",sizeInFolder},
     {L"icon-picker",iconPicker},{L"reading-keeps-extensions",readingKeepsExtensions},{L"group-rename",renameGroup},{L"group-new",newGroup},{L"group-move",moveGroup},

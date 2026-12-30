@@ -5,7 +5,7 @@
 namespace tis::start_actions {
 
 enum class Action : std::uint8_t { None,Pin,Unpin };
-constexpr UINT first=1,last=0x6fff,toggle=last+1,edit=last+2,location=last+3;
+constexpr UINT first=1,last=0x6fff,toggle=last+1,edit=last+2,location=last+3,clear=last+4;
 inline constexpr auto locationText=N_(L"Open file location");
 inline bool isLocation(const wstring& verb,wstring text) {
     if (same(verb,L"opencontaining") || same(verb,L"opencontainingfolder") ||
@@ -91,10 +91,11 @@ bool filter(HMENU menu,Labels& labels,const Lookup& verb) {
     return hasLocation;
 }
 
-inline void insert(HMENU menu,const Labels& labels,MenuTarget target,PCWSTR fallbackLocation=nullptr) {
+inline void insert(HMENU menu,const Labels& labels,MenuTarget target,PCWSTR fallbackLocation=nullptr,bool notifications=false) {
     if (GetMenuItemCount(menu)>0) InsertMenuW(menu,0,MF_BYPOSITION|MF_SEPARATOR,0,nullptr);
     if (target==MenuTarget::Tile) {
         if (fallbackLocation) InsertMenuW(menu,0,MF_BYPOSITION|MF_STRING,location,fallbackLocation);
+        if (notifications) InsertMenuW(menu,0,MF_BYPOSITION|MF_STRING,clear,tr(L"Clear notifications"));
         InsertMenuW(menu,0,MF_BYPOSITION|MF_STRING,toggle,tr(L"Remove tile\tDel"));
         InsertMenuW(menu,0,MF_BYPOSITION|MF_STRING,edit,tr(L"Customize\tF2"));
         return;

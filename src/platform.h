@@ -32,6 +32,7 @@ struct ProgramCatalog {
     vector<App> apps;
     std::map<wstring,vector<wstring>,Insensitive> folders;
     bool complete=false;
+    std::map<wstring,wstring,Insensitive> programs{}; // The program that a classic application starts.
 };
 using CatalogReady=void(*)(std::shared_ptr<const ProgramCatalog>);
 Snapshot refresh(HANDLE cancel,CatalogReady publish=nullptr);
@@ -41,9 +42,9 @@ bool readStartPins(const wstring& text,Snapshot& result);
 // their tiles. Unknown applications and tiles this menu cannot show are left out.
 vector<StartGroup> parseStartLayout(const wstring& xml,const vector<App>& catalog);
 bool launch(const App&);
-enum class MenuChoice : std::uint8_t { Cancel, Invoked, PinTile, UnpinTile, EditTile };
+enum class MenuChoice : std::uint8_t { Cancel, Invoked, PinTile, UnpinTile, EditTile, ClearNotifications };
 enum class MenuTarget : std::uint8_t { UnpinnedApp, PinnedApp, Tile };
-MenuChoice programMenu(HWND,POINT,const App&,MenuTarget);
+MenuChoice programMenu(HWND,POINT,const App&,MenuTarget,bool notifications=false); // Some to clear.
 bool forwardProgramMenu(UINT,WPARAM,LPARAM,LRESULT&);
 using Picture=std::shared_ptr<Gdiplus::Bitmap>;
 Picture picture(const Tile&,bool trim=false);

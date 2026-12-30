@@ -169,7 +169,7 @@ static void checkSearchMenu() {
         DestroyMenu(menu);
     }
     std::cout << "PASS local Start actions, localized captions, edit and taskbar verb\n";
-    for (bool shell:{false,true}) {
+    for (bool shell:{false,true}) for (bool notified:{false,true}) {
         HMENU menu=CreatePopupMenu();
         if (shell) {
             AppendMenuW(menu,MF_STRING,first,L"Open");
@@ -177,12 +177,14 @@ static void checkSearchMenu() {
             AppendMenuW(menu,MF_STRING,first+3,L"Pin to taskbar");
             filter(menu,labels,verb);
         }
-        insert(menu,labels,tis::MenuTarget::Tile);
+        insert(menu,labels,tis::MenuTarget::Tile,nullptr,notified);
         filter(menu,labels,verb);
-        assert(GetMenuItemCount(menu)==(shell?5:2));
+        const int own=notified?3:2;
+        assert(GetMenuItemCount(menu)==(shell?own+3:own));
         assert(GetMenuItemID(menu,0)==edit && menuText(menu,0)==L"Customize\tF2");
         assert(GetMenuItemID(menu,1)==toggle && menuText(menu,1)==L"Remove tile\tDel");
-        if (shell) assert(GetMenuItemID(menu,3)==first && GetMenuItemID(menu,4)==first+3);
+        if (notified) assert(GetMenuItemID(menu,2)==tis::start_actions::clear && menuText(menu,2)==L"Clear notifications");
+        if (shell) assert(GetMenuItemID(menu,own+1)==first && GetMenuItemID(menu,own+2)==first+3);
         DestroyMenu(menu);
     }
     // The caption of Windows in English, and in French with either apostrophe.
@@ -1576,6 +1578,16 @@ static void checkFolderGroups() {
 }
 
 // A chosen image replaces the miniatures. The zoom applies to both.
+// The points of a part of a picture that pass the test.
+template<class Test> static int points(Gdiplus::Bitmap& bitmap,const Gdiplus::Rect& part,Test test) {
+    int found=0;
+    for (int y=part.Y;y<part.GetBottom();++y) for (int x=part.X;x<part.GetRight();++x) {
+        Gdiplus::Color pixel;
+        assert(bitmap.GetPixel(x,y,&pixel)==Gdiplus::Ok);
+        if (test(pixel)) ++found;
+    }
+    return found;
+}
 static void checkFolderIcon() {
     using namespace tis;
     const auto solid=[](unsigned color) {
@@ -1591,13 +1603,7 @@ static void checkFolderIcon() {
     const auto count=[&](unsigned color) {
         Bitmap bitmap(124,124,PixelFormat32bppPARGB);
         {Graphics g(&bitmap);paintTile(g,folder,RectF(0,0,124,124),false);}
-        int found=0;
-        for (int y=0;y<124;++y) for (int x=0;x<124;++x) {
-            Color pixel;
-            assert(bitmap.GetPixel(x,y,&pixel)==Ok);
-            if ((pixel.GetValue()&0xffffffu)==color) ++found;
-        }
-        return found;
+        return points(bitmap,{0,0,124,124},[color](const Color& pixel) {return (pixel.GetValue()&0xffffffu)==color;});
     };
     folder.scale=100; // Explicit: the comparison must not depend on the default zoom.
     const int normal=count(0xff0000);
@@ -1950,6 +1956,7 @@ static void checkMenuFade() {
     std::cout << "PASS menu animation: fade endpoints, mid-animation reversal, slide, side of the taskbar\n";
 }
 
+static bool lit(const Gdiplus::Color& pixel) {return pixel.GetRed()>160;}
 static void checkTileLabels() {
     using namespace tis;
     Appearance style;
@@ -1971,12 +1978,7 @@ static void checkTileLabels() {
                 drawTile(g,style,tile,{},RectF(0,0,124,124),hot);
             }
             // Sample only the caption area, excluding the hover border.
-            int bright=0;
-            for (int y=102;y<121;++y) for (int x=6;x<115;++x) {
-                Color pixel;
-                assert(bitmap.GetPixel(x,y,&pixel)==Ok);
-                if (pixel.GetRed()>160) ++bright;
-            }
+            const int bright=points(bitmap,{6,102,109,19},lit);
             assert(expected?bright>10:bright==0);
         }
     }
@@ -1993,19 +1995,114 @@ static void checkTileLabels() {
             Graphics g(&bitmap);
             drawTile(g,style,tile,{},RectF(0,0,124,124));
         }
-        int upper=0,lower=0;
-        for (int y=66;y<124;++y) for (int x=4;x<120;++x) {
-            Color pixel;
-            assert(bitmap.GetPixel(x,y,&pixel)==Ok);
-            if (pixel.GetRed()>160) {
-                if (y<103) ++upper;
-                else ++lower;
-            }
-        }
+        const int upper=points(bitmap,{4,66,116,37},lit),lower=points(bitmap,{4,103,116,21},lit);
         assert(lower>10 && (tile.title==L"Short"?upper==0:upper>10));
     }
     std::cout << "PASS short and wrapped tile captions, including long words\n";
     std::cout << "PASS label visibility and application name tooltip for hidden and empty captions\n";
+}
+
+// Which tile a notification belongs to, then what the tile makes of it: a number and the last
+// message on the tile, the last three in the tooltip.
+static void checkNotifications() {
+    using namespace tis;
+    using notifications::Sender;
+    const vector<notifications::Entry> entries{
+        {L"Mail!App",L"Mail",{}},{L"308046B0AF4A39CB",L"Firefox",L"C:\\Programs\\Firefox\\firefox.exe"},
+        {L"Private",L"Private browsing",L"C:\\Programs\\Firefox\\private_browsing.exe"},
+        {L"Edge",L"Microsoft Edge",L"C:\\Programs\\Edge\\msedge.exe"},{L"Other",L"Mail",L"C:\\Programs\\Other\\mail.exe"}};
+    const auto owner=[&](const Sender& sender) {
+        wstring all;
+        for (const auto& id:owners(sender,entries)) all+=id+L" ";
+        return all;
+    };
+    assert(owner({L"mail!app",L"Other name",{},{}})==L"Mail!App "); // Its identifier alone, although another one has its name.
+    assert(owner({L"MSEdge",L"Edge",L"c:\\programs\\edge\\MSEDGE.EXE",{}})==L"Edge ");
+    assert(owner({L"FirefoxToast-308046B0AF4A39CB",L"Firefox Nightly",L"C:\\Programs\\Firefox\\notifier.dll",{}})==L"308046B0AF4A39CB ");
+    assert(owner({L"FirefoxToast-Other",L"Another",L"C:\\Programs\\Firefox\\notifier.dll",{}}).empty());
+    assert(owner({L"Unknown",L"mail",{},{}})==L"Mail!App Other " && owner({L"Unknown",{},{},{}}).empty());
+
+    const auto message=[](unsigned id,long long time,PCWSTR title,PCWSTR body) {return notifications::Message{id,time,title,body};};
+    const auto tile=[](PCWSTR id,int mode) {
+        Tile t;
+        t.app={id,id,{}};
+        t.notifications=mode;
+        return t;
+    };
+    layout={};
+    layout.groups.push_back({L"Group",{tile(L"A",UseGlobal),tile(L"B",CountNotifications),tile(L"C",UseGlobal)}});
+    auto& tiles=layout.groups[0].tiles;
+    tiles[2].children={tile(L"D",ReadNotifications),tile(L"E",UseGlobal),tile(L"F",NoNotifications)};
+    received.accent=0x0078d4;
+    received.senders={{L"A",L"A",{},{message(1,10,L"First",L"one"),message(4,40,L"Fourth",L""),message(2,20,L"Second",L"two"),message(3,30,L"Third",L"three")}},
+        {L"b",L"B",{},{message(5,50,L"Text",L"text")}},{L"D",L"D",{},{message(6,60,L"D",L"d"),message(7,70,L"D",L"d")}},
+        {L"E",L"E",{},{message(8,80,L"E",L"e")}},{L"F",L"F",{},{message(9,90,L"F",L"f")}}};
+    sortNotifications();
+    int wanted=wantedNotifications();
+    auto none=noticeOf(tiles[0]),one=noticeOf(tiles[1]),folder=noticeOf(tiles[2]);
+    assert(wanted==ReadNotifications && !none.count && one.count==1 && one.latest.empty());
+    assert(folder.count==2 && folder.latest.empty()); // The general setting hides E, its own hides F.
+    layout.style.notifications=ReadNotifications;
+    const auto four=noticeOf(tiles[0]);
+    folder=noticeOf(tiles[2]);
+    assert(four.count==4 && four.latest.size()==3 && four.latest[0].id==4 && four.latest[2].id==2 && folder.count==3);
+    layout.style.labels=Always;
+    tiles[0].title=L"Label";
+    assert(TileTip::text(layout.style,tiles[0],four)==L"A, 4 notifications\nFourth\nThird – three\nSecond – two");
+    assert(TileTip::text(layout.style,tiles[1],one)==L"B, 1 notification" && TileTip::text(layout.style,tiles[0]).empty());
+    auto lengthy=four;
+    lengthy.latest={message(1,1,L"",wstring(500,L'x').c_str())};
+    assert(TileTip::text(layout.style,tiles[0],lengthy)==L"A, 4 notifications\n"+wstring(159,L'x')+L"…");
+    // Nothing is kept once no tile wants any.
+    layout.style.notifications=NoNotifications;
+    tiles={tile(L"A",UseGlobal)};
+    wanted=wantedNotifications();
+    readNotifications();
+    assert(!wanted && messages.empty() && received.senders.empty());
+
+    // A black tile without a caption, with a red icon in its middle.
+    Appearance style;
+    style.labels=Never;
+    auto shown=tile(L"A",UseGlobal);
+    shown.color=0;
+    shown.opacity=100;
+    const auto icon=std::make_shared<Bitmap>(32,32,PixelFormat32bppPARGB);
+    {Graphics g(icon.get());g.Clear(Color(0xffff0000));}
+    const auto count=[&](int across,const Notice& notice,const Rect& part,auto test) {
+        Bitmap bitmap(across*128-4,124,PixelFormat32bppPARGB);
+        {
+            Graphics g(&bitmap);
+            drawTile(g,style,shown,icon,RectF(0,0,static_cast<float>(across*128-4),124),false,false,{across,1},TilePart::Whole,notice);
+        }
+        return points(bitmap,part,test);
+    };
+    const auto plate=[](const Color& pixel) {return (pixel.GetValue()&0xffffffu)==0x0078d4;};
+    const auto white=[](const Color& pixel) {return pixel.GetRed()>160 && pixel.GetGreen()>160;};
+    const auto red=[](const Color& pixel) {return pixel.GetRed()>200 && pixel.GetGreen()<40;};
+    const Rect corner(90,4,34,26),whole(0,0,124,124);
+    assert(count(1,{},whole,plate)==0 && count(1,four,corner,plate)>150);
+    assert(count(1,four,corner,plate)==count(1,four,whole,plate) && count(1,four,corner,white)>5);
+    // The disc widens with the number, up to 99+.
+    auto more=four;
+    int widest=count(1,more,whole,plate);
+    for (const int number:{40,400}) {
+        more.count=number;
+        const int wider=count(1,more,whole,plate);
+        assert(wider>widest);
+        widest=wider;
+    }
+    more.count=4000;
+    assert(count(1,more,whole,plate)==widest);
+    // One place wide, the icon stays in the middle and no message shows. Wider, the message takes
+    // the top and the icon goes to the bottom left. Without its text the tile stays as it is.
+    auto number=four;
+    number.latest.clear();
+    const Rect top(4,4,200,60),bottomLeft(4,84,40,36),middle(110,46,32,32);
+    assert(count(1,four,{4,4,84,26},white)==0 && count(1,four,{50,50,24,24},red)==24*24);
+    assert(count(2,four,top,white)>60 && count(2,four,bottomLeft,red)>500 && count(2,four,middle,red)==0);
+    assert(count(2,number,top,white)==0 && count(2,number,bottomLeft,red)==0 && count(2,number,middle,red)==32*32);
+    layout={};
+    std::cout << "PASS notifications: owner of each, order, folders, general and own settings, tooltip, number and message on the tile\n";
 }
 
 // A partial repaint has to erase the old floating tile and draw its new
@@ -2149,6 +2246,7 @@ int main(int argc,char**) {
     if (GdiplusStartup(&token,&input,nullptr)!=Ok) return 2;
     checkBlur();
     checkTileLabels();
+    checkNotifications();
     checkFolderGrid();
     checkFolderGroups();
     checkFolderRows();

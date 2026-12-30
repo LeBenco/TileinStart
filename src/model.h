@@ -14,6 +14,8 @@ using std::size_t;
 namespace fs = std::filesystem;
 // Persistent layout values. Zero belonged to the old hover mode.
 enum Labels : std::int8_t { UseGlobal=-1, Always=1, Never=2 };
+// What a tile shows of the notifications of its application. UseGlobal follows the general setting.
+enum Notifications : std::int8_t { NoNotifications, CountNotifications, ReadNotifications };
 // How the menu comes and goes: it fades, it slides a short way from the taskbar, or both.
 enum class Animation : std::int8_t { Fade, Slide, FadeAndSlide };
 struct Appearance {
@@ -33,6 +35,7 @@ struct Appearance {
     wstring image;
     wstring language; // Locale name. Empty follows Windows.
     bool updates=false; // Look for a new version once a week.
+    int notifications=NoNotifications;
 };
 // A position counts tile steps and inter-group spacing separately so that it
 // survives changes in tile size, screen resolution and DPI.
@@ -61,6 +64,7 @@ struct Tile {
     int width=1, height=1;
     int labels=UseGlobal, opacity=-1, trim=UseGlobal; // trim: -1 follow global, 0 off, 1 on.
     int replacePlate=UseGlobal; // Same three values. Only matters while the tile follows the general colour.
+    int notifications=UseGlobal; // A folder adds up those of its tiles: it has no choice of its own.
     // While this tile is an open folder. A negative opacity follows the general setting.
     unsigned folderColor=0x100f12;
     int folderOpacity=-1;

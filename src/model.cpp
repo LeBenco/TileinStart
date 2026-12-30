@@ -353,6 +353,7 @@ static JsonObject tileJson(const Tile& t) {
     if (t.imageIndex) num(o,L"imageIndex",t.imageIndex);
     num(o,L"labels",t.labels); num(o,L"color",t.color); num(o,L"opacity",t.opacity); num(o,L"trim",t.trim);
     if (t.replacePlate!=UseGlobal) num(o,L"replacePlate",t.replacePlate);
+    if (t.notifications!=UseGlobal) num(o,L"notifications",t.notifications);
     num(o,L"scale",t.scale); num(o,L"x",t.x); num(o,L"y",t.y);
     if (t.width!=1) num(o,L"width",t.width);
     if (t.height!=1) num(o,L"height",t.height);
@@ -388,6 +389,7 @@ static Tile readTile(const JsonObject& o) {
     t.opacity=o.HasKey(L"opacity")?number(L"opacity",-1,100):100;
     t.trim=o.HasKey(L"trim")?number(L"trim",-1,1):UseGlobal;
     t.replacePlate=o.HasKey(L"replacePlate")?number(L"replacePlate",-1,1):UseGlobal;
+    if (o.HasKey(L"notifications")) t.notifications=number(L"notifications",UseGlobal,ReadNotifications);
     if (o.HasKey(L"imageIndex")) t.imageIndex=number(L"imageIndex",-65535,65535);
     t.color=number(L"color",0,0xffffff);
     t.newRow=o.GetNamedBoolean(L"newRow",false);
@@ -431,6 +433,7 @@ void Layout::save(const fs::path& path) const {
     num(options,L"blur",style.blur);
     num(options,L"animation",static_cast<int>(style.animation));
     options.SetNamedValue(L"updates",JsonValue::CreateBooleanValue(style.updates));
+    num(options,L"notifications",style.notifications);
     if (!style.language.empty()) put(options,L"language",style.language);
     options.SetNamedValue(L"wallpaper",JsonValue::CreateBooleanValue(style.wallpaper));
     options.SetNamedValue(L"trim",JsonValue::CreateBooleanValue(style.trim));
@@ -489,6 +492,7 @@ Layout Layout::load(const fs::path& path) {
         a.scrollHorizontal=!o.HasKey(L"scrollHorizontal") || o.GetNamedBoolean(L"scrollHorizontal");
         if (o.HasKey(L"language")) a.language=str(o,L"language");
         a.updates=o.HasKey(L"updates") && o.GetNamedBoolean(L"updates");
+        if (o.HasKey(L"notifications")) a.notifications=n(L"notifications",NoNotifications,ReadNotifications);
     }
     layout.initialized=root.GetNamedBoolean(L"initialized");
     for (auto s : root.GetNamedArray(L"previous")) layout.previous.insert(s.GetString().c_str());

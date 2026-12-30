@@ -1,5 +1,6 @@
 #pragma once
 #include "platform.h"
+#include "notifications.h"
 
 namespace tis {
 using Gdiplus::Graphics;
@@ -40,10 +41,19 @@ inline bool iconTrim(const Appearance& style,const Tile& tile) {
 inline bool replacesPlate(const Appearance& style,const Tile& tile) {
     return tile.replacePlate==UseGlobal?style.replacePlate:tile.replacePlate!=0;
 }
-// The last argument gives the places that the rectangle spans.
+inline int notificationMode(const Appearance& style,const Tile& tile) {
+    return tile.notifications==UseGlobal?style.notifications:tile.notifications;
+}
+// What a tile shows of the notifications of its application.
+struct Notice {
+    int count=0;
+    unsigned color=0; // Behind their number.
+    vector<notifications::Message> latest{}; // Three at most, the last one first. None when only their number is wanted.
+};
+// "size" gives the places that the rectangle spans.
 // A tile, everything but the text of its caption, or that text alone.
 enum class TilePart : std::uint8_t { Whole, Ground, Caption };
-void drawTile(Graphics&,const Appearance&,const Tile&,const Picture&,RectF,bool hot=false,bool dimmed=false,Span size={},TilePart part=TilePart::Whole);
+void drawTile(Graphics&,const Appearance&,const Tile&,const Picture&,RectF,bool hot=false,bool dimmed=false,Span size={},TilePart part=TilePart::Whole,const Notice& notice={});
 void releaseCaptionFont(); // Before GDI+ stops.
 // A blurred copy of a picture, to stand behind the menu: level 1 to 100. It is smaller than the
 // picture, the more so the stronger the blur, and is meant to be stretched when it is drawn.

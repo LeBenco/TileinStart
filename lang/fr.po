@@ -188,6 +188,15 @@ msgstr "Personnaliser la tuile…"
 msgid "Remove tile\tDel"
 msgstr "Retirer la tuile\tSuppr"
 
+msgid "Clear notifications"
+msgstr "Effacer les notifications"
+
+msgid "1 notification"
+msgstr "1 notification"
+
+msgid "{0} notifications"
+msgstr "{0} notifications"
+
 msgid "Move all tiles out of the folder"
 msgstr "Sortir toutes les tuiles du dossier"
 
@@ -430,6 +439,9 @@ msgstr "Texte du libellé"
 msgid "Show label"
 msgstr "Afficher le libellé"
 
+msgid "Notifications: <a>blocked by Windows</a>"
+msgstr "Notifications : <a>bloquées par Windows</a>"
+
 msgid "Open folder background"
 msgstr "Fond du dossier ouvert"
 
@@ -480,6 +492,21 @@ msgstr "Transparence des tuiles"
 
 msgid "Icon zoom"
 msgstr "Zoom des icônes"
+
+msgid "Notifications"
+msgstr "Notifications"
+
+msgid "Count"
+msgstr "Nombre"
+
+msgid "Count and messages"
+msgstr "Nombre et messages"
+
+msgid "Notifications are read on this PC. They are neither stored nor sent."
+msgstr "Les notifications sont lues sur ce PC, sans être ni enregistrées ni envoyées."
+
+msgid "Windows blocks access to notifications. <a>Open the Windows settings</a>"
+msgstr "Windows bloque l’accès aux notifications. <a>Ouvrir les paramètres de Windows</a>"
 
 msgid "Menu background"
 msgstr "Arrière-plan du menu"

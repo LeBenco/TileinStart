@@ -139,9 +139,12 @@ IconFit fitIcon(int zoom,unsigned width,unsigned height,const Gdiplus::SizeF& ti
 // captions share one.
 static std::unique_ptr<Font> captionFont;
 void releaseCaptionFont() {captionFont.reset();}
-static void tileCaption(Graphics& g,const wstring& title,float imageBottom,RectF tile,unsigned color,TilePart part) {
+static const Font& tileFont() {
     if (!captionFont) captionFont=std::make_unique<Font>(L"Segoe UI",12.f,FontStyleRegular,UnitPixel);
-    const auto& font=*captionFont;
+    return *captionFont;
+}
+static void tileCaption(Graphics& g,const wstring& title,float imageBottom,RectF tile,unsigned color,TilePart part) {
+    const auto& font=tileFont();
     StringFormat format;
     format.SetFormatFlags(StringFormatFlagsLineLimit);
     format.SetTrimming(StringTrimmingEllipsisCharacter);
@@ -160,7 +163,36 @@ static void tileCaption(Graphics& g,const wstring& title,float imageBottom,RectF
     SolidBrush brush(rgb(color));
     g.DrawString(title.c_str(),-1,&font,area,&format,&brush);
 }
-void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed,Span size,TilePart part) {
+// The number of notifications, in a disc at the top right that widens with it.
+static wstring badgeText(int count) {return count>99?L"99+":std::to_wstring(count);}
+static RectF badgeArea(int count,const RectF& tile) {
+    const float width=13+7*static_cast<float>(badgeText(count).size());
+    return {tile.GetRight()-6-width,tile.Y+6,width,20};
+}
+static void drawBadge(Graphics& g,const Notice& notice,const RectF& tile) {
+    const auto area=badgeArea(notice.count,tile);
+    const auto color=rgb(notice.color);
+    box(g,area,notice.color,area.Height/2);
+    label(g,badgeText(notice.count),area,12,color.GetR()*299+color.GetG()*587+color.GetB()*114>156000?0x11151c:0xffffff,true,true);
+}
+// The last message of a tile wide enough for it: its title, then two lines at most, down to
+// "bottom". Gives where the text ends.
+static float drawMessage(Graphics& g,const Notice& notice,float bottom,const RectF& tile,unsigned color,bool draw) {
+    const auto& font=tileFont();
+    const auto& last=notice.latest.front();
+    const float line=font.GetHeight(&g),x=tile.X+7,y=tile.Y+7,wide=badgeArea(notice.count,tile).X-4-x;
+    const auto lines=static_cast<float>(last.body.empty()?0:std::clamp(static_cast<int>((bottom-y-line)/line),0,2));
+    if (draw) {
+        label(g,last.title,{x,y,wide,line+1},12,color,true);
+        StringFormat format;
+        format.SetFormatFlags(StringFormatFlagsLineLimit);
+        format.SetTrimming(StringTrimmingEllipsisWord);
+        SolidBrush brush(rgb(color));
+        if (lines>0) g.DrawString(last.body.c_str(),-1,&font,{x,y+line,wide,lines*line+1},&format,&brush);
+    }
+    return y+line*(1+lines);
+}
+void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed,Span size,TilePart part,const Notice& notice) {
     const bool ground=part!=TilePart::Caption;
     auto state=g.Save();
     g.SetClip(r,CombineModeIntersect);
@@ -177,9 +209,19 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
     float w=r.Width,h=r.Height;
     const auto sw=image?image->GetWidth():0,sh=image?image->GetHeight():0;
     const auto fit=fitIcon(iconZoom(a,t),sw,sh,{w,h},size);
-    const float iw=w*fit.width,ih=h*fit.height;
-    const float cx=r.X+w*(.5f+static_cast<float>(std::clamp(t.x,-fit.maxX,fit.maxX))*.005f);
-    const float cy=r.Y+h*(.5f+static_cast<float>(std::clamp(t.y,-fit.maxY,fit.maxY))*.005f);
+    float iw=w*fit.width,ih=h*fit.height;
+    float cx=r.X+w*(.5f+static_cast<float>(std::clamp(t.x,-fit.maxX,fit.maxX))*.005f);
+    float cy=r.Y+h*(.5f+static_cast<float>(std::clamp(t.y,-fit.maxY,fit.maxY))*.005f);
+    // The icon makes room for the message: it goes to the bottom left, with the caption beside it.
+    const bool message=size.across>1 && !notice.latest.empty();
+    const float side=std::min(w,h)*.23f;
+    if (message) {
+        const float reduced=side/std::max(iw,ih);
+        iw*=reduced;
+        ih*=reduced;
+        cx=r.X+8+side/2;
+        cy=r.GetBottom()-8-side/2;
+    }
     if (ground && sw && sh) {
         const auto imageState=g.Save();
         g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
@@ -192,7 +234,12 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
     } else if (ground) {
         label(g,t.app.name.substr(0,1),{cx-iw/2,cy-ih/2,iw,ih},iw*.59f,text,true,true);
     }
-    if (showsLabel(a,t)) tileCaption(g,t.title,cy+ih/2,r,text,part);
+    if (message) {
+        const float end=drawMessage(g,notice,cy-side/2-4,r,text,part!=TilePart::Ground);
+        // One line of caption stands level with the middle of the icon.
+        if (showsLabel(a,t)) tileCaption(g,t.title,r.Y,{r.X+side+8,end,w-side-8,cy+12-end},text,part);
+    } else if (showsLabel(a,t)) tileCaption(g,t.title,cy+ih/2,r,text,part);
+    if (ground && notice.count>0) drawBadge(g,notice,r);
     if (ground && dimmed) { SolidBrush veil(Color(100,0,0,0)); g.FillRectangle(&veil,r); }
     g.Restore(state);
     if (ground && hot) box(g,r,0xeeeeee,0,true);
@@ -321,21 +368,48 @@ int sliderId(LPARAM control) {
 const DRAWITEMSTRUCT* drawItem(LPARAM item) {
     return reinterpret_cast<const DRAWITEMSTRUCT*>(item);
 }
-void modes(HWND h,int mode,bool inherit) {
-    auto cb=GetDlgItem(h,VISIBILITY);
+void fillModes(HWND cb,int mode,bool inherit,std::initializer_list<std::pair<PCWSTR,int>> choices) {
     ComboBox_ResetContent(cb);
-    auto add=[&](PCWSTR text,Labels value) {
+    auto add=[&](PCWSTR text,int value) {
         const int index=ComboBox_AddString(cb,text);
         ComboBox_SetItemData(cb,index,value);
         if (mode==value) ComboBox_SetCurSel(cb,index);
     };
     if (inherit) add(tr(L"General setting"),UseGlobal);
-    add(tr(L"Always"),Always);
-    add(tr(L"Never"),Never);
+    for (const auto& [text,value]:choices) add(text,value);
 }
-int selectedMode(HWND h) {
-    auto cb=GetDlgItem(h,VISIBILITY);
+void modes(HWND h,int mode,bool inherit) {
+    fillModes(GetDlgItem(h,VISIBILITY),mode,inherit,{{tr(L"Always"),Always},{tr(L"Never"),Never}});
+}
+void notificationModes(HWND h,int mode,bool inherit) {
+    fillModes(GetDlgItem(h,NOTIFICATIONS_CTL),mode,inherit,{{tr(L"Never"),NoNotifications},
+        {tr(L"Count"),CountNotifications},{tr(L"Count and messages"),ReadNotifications}});
+}
+int selectedMode(HWND h,int id) {
+    auto cb=GetDlgItem(h,id);
     return static_cast<int>(ComboBox_GetItemData(cb,ComboBox_GetCurSel(cb)));
+}
+// Says whether Windows lets the notifications be read, once they are wanted. The link leads to
+// the setting of Windows.
+void showAccess(HWND h,int mode,PCWSTR usual,PCWSTR blocked) {
+    const HWND note=GetDlgItem(h,NOTIFICATIONS_NOTE);
+    const bool allowed=mode<=NoNotifications || notifications::access()==notifications::Access::Allowed;
+    SetWindowTextW(note,allowed?usual:blocked);
+    // Without a link there is nothing to reach with the keyboard.
+    const auto style=static_cast<DWORD>(GetWindowLongPtrW(note,GWL_STYLE));
+    SetWindowLongPtrW(note,GWL_STYLE,static_cast<LONG_PTR>(allowed?style&~DWORD{WS_TABSTOP}:style|DWORD{WS_TABSTOP}));
+}
+// Choosing to see the notifications is what asks for them. Windows may have a question of its own.
+void askAccess(int mode) {
+    if (mode>NoNotifications && notifications::access()==notifications::Access::Unasked) notifications::request();
+}
+bool followsAccess(HWND h,LPARAM lp) {
+    const auto note=reinterpret_cast<const NMHDR*>(lp);
+    if (note->idFrom!=NOTIFICATIONS_NOTE || (note->code!=NM_CLICK && note->code!=NM_RETURN)) return false;
+    // The menu stays under the editor of a tile: it lets Windows come above, until it opens again.
+    if (const HWND menu=GetWindow(h,GW_OWNER)) SetWindowPos(menu,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+    notifications::openSettings();
+    return true;
 }
 struct ColorField {
     int hex=HEX_COLOR,swatch=COLORPICK,picker=EYEDROPPER,label=BACKGROUND_GROUP;
@@ -608,6 +682,10 @@ struct StyleEditor {
         ComboBox_AddString(cb,tr(L"Fade and slide"));
         ComboBox_SetCurSel(cb,static_cast<int>(copy.animation));
     }
+    void showAccess(HWND h) const {
+        tis::showAccess(h,copy.notifications,tr(L"Notifications are read on this PC. They are neither stored nor sent."),
+                        tr(L"Windows blocks access to notifications. <a>Open the Windows settings</a>"));
+    }
     void load(HWND h) {
         loadLanguages(h);
         loadAnimation(h);
@@ -616,6 +694,8 @@ struct StyleEditor {
         for (auto s : {L"3",L"4",L"5"}) ComboBox_AddString(cb,s);
         ComboBox_SetCurSel(cb,copy.columns-3);
         modes(h,copy.labels,false);
+        notificationModes(h,copy.notifications,false);
+        showAccess(h);
         copy.zoom=std::clamp(copy.zoom,20,maxZoom);
         slider(h,ZOOM,copy.zoom,20,maxZoom);
         slider(h,ALPHA_CTL,100-copy.opacity);
@@ -679,6 +759,7 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         return FALSE;
     }
     if (m==WM_NOTIFY && lp) {
+        if (followsAccess(h,lp)) return TRUE;
         const auto note=reinterpret_cast<const NMHDR*>(lp);
         if ((note->idFrom==LICENSE_LINK || note->idFrom==SOURCE_LINK) && (note->code==NM_CLICK || note->code==NM_RETURN)) {
             StyleEditor::open(h,wstring(update::repository)+(note->idFrom==LICENSE_LINK?L"/blob/main/LICENSE":L""));
@@ -697,6 +778,11 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             if (result==ColorField::Capture::Accept) e->actions.preview(a);
         }
         if (result!=ColorField::Capture::Skip) return TRUE;
+    }
+    if (m==WM_ACTIVATE) {
+        // The user may come back from the setting of Windows.
+        if (LOWORD(wp)!=WA_INACTIVE) e->showAccess(h);
+        return FALSE;
     }
     if (m==WM_DRAWITEM && wp==LOGO && lp) {
         e->drawLogo(*drawItem(lp));
@@ -744,10 +830,16 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             // Seen the next time the menu goes or comes.
             a.animation=static_cast<Animation>(std::clamp(ComboBox_GetCurSel(GetDlgItem(h,ANIMATION_CTL)),0,2));
             break;
+        case NOTIFICATIONS_CTL:
+            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
+            a.notifications=selectedMode(h,NOTIFICATIONS_CTL);
+            askAccess(a.notifications);
+            e->showAccess(h);
+            break;
         case COLUMNS_CTL: case VISIBILITY: case USE_WALL:
             if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
             if (LOWORD(wp)==COLUMNS_CTL) a.columns=3+ComboBox_GetCurSel(GetDlgItem(h,COLUMNS_CTL));
-            else if (LOWORD(wp)==VISIBILITY) a.labels=selectedMode(h);
+            else if (LOWORD(wp)==VISIBILITY) a.labels=selectedMode(h,VISIBILITY);
             else {
                 const int choice=ComboBox_GetCurSel(GetDlgItem(h,USE_WALL));
                 if (choice==2) {PostMessageW(h,WM_COMMAND,BROWSE,0);return TRUE;}
@@ -861,11 +953,13 @@ struct Editor {
         const int delta=(rows-titleRows)*unit.bottom;
         titleRows=rows;
         grow(title,delta);
+        if (!copy.folder()) return; // The list of the notifications, on the right, leaves room under it.
         for (int id:folderControls) lower(GetDlgItem(h,id),delta);
         lowerButtons(h,delta);
     }
     static constexpr int folderControls[]={FOLDER_LINE,FOLDER_LABEL,FOLDER_HEX,FOLDER_CTL,FOLDER_PICKER,
         DEFAULT_FOLDER,FOLDER_ALPHA_LABEL,FOLDER_ALPHA_TEXT,FOLDER_ALPHA};
+    static constexpr int tileControls[]={NOTIFICATIONS_NOTE,NOTIFICATIONS_CTL};
     static void grow(HWND window,int delta) {
         RECT r{};
         GetWindowRect(window,&r);
@@ -882,11 +976,15 @@ struct Editor {
         grow(h,delta);
         for (int id:{RESET_TILE,IDOK,IDCANCEL}) lower(GetDlgItem(h,id),delta);
     }
-    static void showFolderControls(HWND h) {
-        RECT unit{0,0,0,41};
+    // What only a folder has, or only the tile of an application.
+    template<size_t count> static void showControls(HWND h,const int (&controls)[count],LONG height) {
+        RECT unit{0,0,0,height};
         MapDialogRect(h,&unit);
         lowerButtons(h,unit.bottom);
-        for (int id:folderControls) ShowWindow(GetDlgItem(h,id),SW_SHOWNA);
+        for (int id:controls) ShowWindow(GetDlgItem(h,id),SW_SHOWNA);
+    }
+    void showAccess(HWND h) const {
+        tis::showAccess(h,notificationMode(style,copy),tr(L"Notifications"),tr(L"Notifications: <a>blocked by Windows</a>"));
     }
 
     void showImageName(HWND h) const {
@@ -901,6 +999,8 @@ struct Editor {
     }
     void load(HWND h) {
         modes(h,copy.labels,true);
+        notificationModes(h,copy.notifications,true);
+        if (!copy.folder()) showAccess(h);
         if (copy.opacity<0) copy.color=style.tileColor;
         loadTransparency(h);
         if (copy.scale) copy.scale=std::clamp(copy.scale,20,zoomLimit(copy));
@@ -975,8 +1075,8 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         SendDlgItemMessageW(h,FOLDER_HEX,EM_SETLIMITTEXT,7,0);
         if (e->copy.folder()) {
             SetWindowTextW(h,tr(L"Customize folder"));
-            Editor::showFolderControls(h);
-        }
+            Editor::showControls(h,Editor::folderControls,41);
+        } else Editor::showControls(h,Editor::tileControls,32);
         e->load(h);
         SetWindowLongPtrW(h,DWLP_USER,lp);
         e->refreshControls(h);
@@ -1001,6 +1101,11 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
                             wp==reinterpret_cast<WPARAM>(GetDlgItem(h,IMAGEPATH)))) {
         SetCursor(LoadCursorW(nullptr,IDC_HAND));
         return TRUE;
+    }
+    if (m==WM_NOTIFY && lp && followsAccess(h,lp)) return TRUE;
+    if (m==WM_ACTIVATE) {
+        if (LOWORD(wp)!=WA_INACTIVE && !t.folder()) e->showAccess(h);
+        return FALSE;
     }
     const auto* drawing=m==WM_DRAWITEM?drawItem(lp):nullptr;
     if (drawing && wp==IMAGEPATH) {
@@ -1069,7 +1174,13 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             break;
         case VISIBILITY:
             if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
-            t.labels=selectedMode(h);
+            t.labels=selectedMode(h,VISIBILITY);
+            break;
+        case NOTIFICATIONS_CTL:
+            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
+            t.notifications=selectedMode(h,NOTIFICATIONS_CTL);
+            askAccess(t.notifications);
+            e->showAccess(h);
             break;
         case HEX_COLOR: case COLORPICK: case EYEDROPPER: {
             const auto result=e->color.command(h,wp,t.color);

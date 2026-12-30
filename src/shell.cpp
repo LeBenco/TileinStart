@@ -69,7 +69,8 @@ wstring bestShortcut(IShellItem2* props,const PROPERTYKEY& key) {
     return path;
 }
 using ShellItems=std::map<wstring,ComPtr<IShellItem>,Insensitive>;
-vector<App> enumerate(ShellItems& entries,ProgramTargets& targets,HANDLE cancel) {
+using Programs=decltype(ProgramCatalog::programs);
+vector<App> enumerate(ShellItems& entries,ProgramTargets& targets,Programs& programs,HANDLE cancel) {
     vector<App> list;
     ComPtr<IShellItem> folder;
     ComPtr<IEnumShellItems> items;
@@ -89,7 +90,11 @@ vector<App> enumerate(ShellItems& entries,ProgramTargets& targets,HANDLE cancel)
         if (a.id.empty() && SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING,&p))) a.id=owned(p);
         if (hasBest) a.link=bestShortcut(props.Get(),best);
         if (a.id.empty() || !entries.emplace(a.id,std::move(item)).second) continue;
-        if (SUCCEEDED(props->GetString(PKEY_Link_TargetParsingPath,&p))) targets.emplace(owned(p),a);
+        if (SUCCEEDED(props->GetString(PKEY_Link_TargetParsingPath,&p))) {
+            const auto program=owned(p);
+            programs.emplace(a.id,program);
+            targets.emplace(program,a);
+        }
         list.push_back(std::move(a));
     }
     std::sort(list.begin(),list.end(),[](auto& a,auto& b){return Insensitive{}(a.name,b.name);});
@@ -97,9 +102,10 @@ vector<App> enumerate(ShellItems& entries,ProgramTargets& targets,HANDLE cancel)
 }
 // AppsFolder already contains packaged and system apps. Some classic
 // shortcuts only appear in the user's or the shared Start menu tree.
-void collectPrograms(vector<App>& apps,HANDLE cancel,CatalogReady publish,ProgramTargets& targets) {
+void collectPrograms(vector<App>& apps,HANDLE cancel,CatalogReady publish,ProgramTargets& targets,Programs known) {
     auto programs=std::make_shared<ProgramCatalog>();
     programs->apps=apps;
+    programs->programs=std::move(known);
     if (publish && !apps.empty()) publish(std::make_shared<const ProgramCatalog>(*programs));
     std::map<wstring,wstring,Insensitive> links;
     Ids ids;
@@ -143,7 +149,11 @@ void collectPrograms(vector<App>& apps,HANDLE cancel,CatalogReady publish,Progra
             ComPtr<IShellItem2> shortcut;
             PWSTR target=nullptr;
             if (SUCCEEDED(SHCreateItemFromParsingName(file.c_str(),nullptr,IID_PPV_ARGS(&shortcut))) &&
-                SUCCEEDED(shortcut->GetString(PKEY_Link_TargetParsingPath,&target))) targets.emplace(owned(target),app);
+                SUCCEEDED(shortcut->GetString(PKEY_Link_TargetParsingPath,&target))) {
+                const auto program=owned(target);
+                programs->programs.emplace(app.id,program);
+                targets.emplace(program,app);
+            }
             programs->apps.push_back(std::move(app));
         }
     }
@@ -481,9 +491,10 @@ Snapshot refresh(HANDLE cancel,CatalogReady publish) {
     if (!job) job=beginExport();
     ShellItems entries;
     ProgramTargets targets;
-    try { result.catalog=enumerate(entries,targets,cancel); }
+    Programs programs;
+    try { result.catalog=enumerate(entries,targets,programs,cancel); }
     catch (...) { OutputDebugStringW(L"Tile in Start: AppsFolder enumeration failed.\n"); }
-    try { collectPrograms(result.catalog,cancel,publish,targets); }
+    try { collectPrograms(result.catalog,cancel,publish,targets,std::move(programs)); }
     catch (...) { OutputDebugStringW(L"Tile in Start: incomplete program catalog.\n"); }
     if (WaitForSingleObject(cancel,0)!=WAIT_TIMEOUT) result.error=N_(L"Reading canceled");
     else if (!finishExport(job,cancel,begin,result)) {
@@ -566,7 +577,7 @@ bool forwardProgramMenu(UINT message,WPARAM wp,LPARAM lp,LRESULT& result) {
     default:return false;
     }
 }
-MenuChoice programMenu(HWND parent,POINT pt,const App& app,MenuTarget target) {
+MenuChoice programMenu(HWND parent,POINT pt,const App& app,MenuTarget target,bool notifications) {
     using namespace start_actions;
     ComPtr<IShellItem> item;
     auto hr=SHCreateItemFromParsingName(appsPath(app).c_str(),nullptr,IID_PPV_ARGS(&item));
@@ -594,7 +605,7 @@ MenuChoice programMenu(HWND parent,POINT pt,const App& app,MenuTarget target) {
         file=fileLocation(app,item.Get());
         fallback=file.empty()?tr(L"Show in Applications"):tr(locationText);
     }
-    insert(menu.get(),copyCaptions(),target,fallback);
+    insert(menu.get(),copyCaptions(),target,fallback,notifications);
     popup={menu.get(),handler.Get()};
     const auto id=static_cast<UINT>(sidebar::trackPopup(menu.get(),TPM_RETURNCMD|TPM_RIGHTBUTTON,pt,parent));
     popup={};
@@ -602,6 +613,7 @@ MenuChoice programMenu(HWND parent,POINT pt,const App& app,MenuTarget target) {
     const bool hasTile=target!=MenuTarget::UnpinnedApp;
     if (id==toggle) return hasTile?MenuChoice::UnpinTile:MenuChoice::PinTile;
     if (id==edit && hasTile) return MenuChoice::EditTile;
+    if (id==start_actions::clear) return MenuChoice::ClearNotifications;
     if (id==location && fallback) {
         if ((!file.empty() && SUCCEEDED(selectInExplorer(file))) ||
             SUCCEEDED(selectInExplorer(appsPath(app)))) return MenuChoice::Invoked;
