@@ -1,5 +1,5 @@
 #include "notifications.h"
-#include <wil/resource.h>
+#include "waiting.h"
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <winrt/Windows.ApplicationModel.h>
@@ -16,7 +16,6 @@ namespace native=winrt::Windows::UI::Notifications;
 using native::Management::UserNotificationListener;
 using Status=native::Management::UserNotificationListenerAccessStatus;
 using winrt::Windows::Foundation::AsyncStatus;
-constexpr DWORD longest=10000; // Milliseconds given to Windows to list the notifications.
 
 struct Demand {
     bool texts=false;
@@ -73,11 +72,8 @@ void readTexts(const native::Notification& notification,Message& message) {
 }
 // False when the program ends first, or when Windows does not answer.
 template<class Operation> bool finished(const Operation& operation) {
-    const auto done=std::make_shared<wil::unique_event_nothrow>();
-    if (FAILED(done->create(wil::EventOptions::ManualReset))) return false;
-    operation.Completed([done](const auto&,AsyncStatus) {done->SetEvent();});
-    const HANDLE events[]={done->get(),stopping.get()};
-    if (WaitForMultipleObjects(ARRAYSIZE(events),events,FALSE,longest)==WAIT_OBJECT_0) return operation.Status()==AsyncStatus::Completed;
+    const bool done=ended(stopping.get(),[&](auto tell) {operation.Completed([tell=std::move(tell)](const auto&,AsyncStatus) {tell();});});
+    if (done) return operation.Status()==AsyncStatus::Completed;
     operation.Cancel();
     return false;
 }
