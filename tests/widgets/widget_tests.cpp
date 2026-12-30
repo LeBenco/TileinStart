@@ -7,8 +7,9 @@
 //
 //   widget_tests.exe <report>
 //
-// The last line of the report is the verdict, "PASS" or "FAIL" and the reason.
+// The last line of the report is the verdict: "PASS", or "FAIL" or "NOT TESTED" and the reason.
 #include "../../src/widgets.cpp"
+#include <wil/token_helpers.h>
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -106,6 +107,9 @@ void run() {
     // From here on, as the menu does.
     available();
     expect(listed.wait(60000),L"the widget service does not answer");
+    // The service finds the applications little by little when it has just been installed. The menu
+    // reads them again each time it opens.
+    for (int tries=0;tries<60 && !available();++tries) Sleep(1000);
     const auto all=offers();
     say(std::to_wstring(all.size())+L" widgets offered");
     expect(!all.empty(),L"no widget is offered");
@@ -171,6 +175,11 @@ int wmain(int argc,wchar_t** argv) {
     if (argc!=2) return 2;
     report().open(argv[1],std::ios::binary);
     if (!report() || FAILED(RoInitialize(RO_INIT_MULTITHREADED))) return 2;
+    TOKEN_ELEVATION rights{};
+    if (FAILED(wil::get_token_information_nothrow(&rights)) || rights.TokenIsElevated) {
+        say(L"NOT TESTED: Windows hides the widget service from a program that has administrator rights.");
+        return 2;
+    }
     ULONG_PTR token=0;
     Gdiplus::GdiplusStartupInput input;
     if (Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok) return 2;

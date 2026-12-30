@@ -2,15 +2,16 @@
 # package of the application, runs widget_tests.exe with its identity, then removes everything.
 # For a machine that can be thrown away, a test machine or a runner: it refuses one that already
 # has Tile in Start or trusts its certificate. Needs Windows PowerShell as an administrator, in
-# the session of a user.
+# the session of a user. The widget service and its applications stay installed for that user when
+# only others had them.
 #
 #   build.cmd widgets
 #   packaging\pack.cmd
 #   powershell -ExecutionPolicy Bypass -File tests\widgets\Run-WidgetTests.ps1
 #
 # The report gives the versions tested, then what the program has seen. Exit code: 0 when the
-# widgets work, 1 when they do not, 2 when nothing could be tested: this machine has no widget
-# service, or the program has not started.
+# widgets work, 1 when they do not, 2 when nothing could be tested: there is no widget service, or
+# the program has not run as the application does.
 [CmdletBinding()]
 param(
     [string]$Package,
@@ -48,12 +49,18 @@ $windows = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\Cu
 Note "Windows $($windows.DisplayVersion), build $($windows.CurrentBuild).$($windows.UBR), $env:PROCESSOR_ARCHITECTURE, session $((Get-Process -Id $PID).SessionId)"
 $service = 'Microsoft.WidgetsPlatformRuntime'
 foreach ($part in $service, 'Microsoft.StartExperiencesApp', 'MicrosoftWindows.Client.WebExperience') {
-    $found = @(Get-AppxPackage -Name $part)
-    if ($found) { Note "$part $($found.Version -join ', ')" }
-    else { Note "$part is not installed for this user (for others: $(@(Get-AppxPackage -AllUsers -Name $part).Version -join ', '))" }
+    # The image of a runner has them, but only for the user who has built it.
+    if (!(Get-AppxPackage -Name $part) -and ($other = Get-AppxPackage -AllUsers -Name $part | Select-Object -First 1)) {
+        try {
+            Add-AppxPackage -RegisterByFamilyName -MainPackage $other.PackageFamilyName
+            Note "$part was only installed for others: installed for this user"
+        } catch { Note "$part cannot be installed for this user: $($_.Exception.Message)" }
+    }
+    $found = Get-AppxPackage -Name $part
+    Note "$part $(if ($found) { $found.Version -join ', ' } else { 'is not installed' })"
 }
 if (!(Get-AppxPackage -Name $service)) {
-    Note 'NOT TESTED: this machine has no widget service.'
+    Note 'NOT TESTED: this user has no widget service.'
     exit 2
 }
 
@@ -78,7 +85,7 @@ try {
         Start-Sleep -Seconds 1
         $running = Get-Process -Name $image -ErrorAction SilentlyContinue
         $lines = @(if (Test-Path -LiteralPath $seen) { Get-Content -LiteralPath $seen -Encoding UTF8 })
-        $verdict = $lines | Where-Object { $_ -match '^(PASS|FAIL)' } | Select-Object -Last 1
+        $verdict = $lines | Where-Object { $_ -match '^(PASS|FAIL|NOT TESTED)' } | Select-Object -Last 1
     } while (!$verdict -and ($running -or !(Test-Path -LiteralPath $seen)) -and [DateTime]::UtcNow -lt $until)
     $lines | Where-Object { $_ -ne $verdict } | ForEach-Object { Note $_ }
     if (!$verdict) { $verdict = if ($running) { "FAIL no answer after $TimeoutSeconds s" } elseif ($lines) { 'FAIL the program has stopped without a verdict' } else { 'NOT TESTED: the program has not started.' } }
