@@ -78,9 +78,7 @@ jobs:
           type build\ci\pack.log
           exit /b %RESULT%
 
-      # The Chocolatey package installs the MSIX package and its certificate from a release. Here
-      # it is built against the two files that the step above produced, then installed and
-      # removed on this runner.
+      # pack.ps1 creates a local ZIP from the two test assets for this installation test.
       - name: Check that the Chocolatey package installs and uninstalls
         shell: powershell
         run: |

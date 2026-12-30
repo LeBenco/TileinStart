@@ -1,13 +1,11 @@
-# Builds the Chocolatey package of Tile in Start from its templates. The scripts of the package
-# name the two files that a release publishes, the MSIX package and its certificate, with their
-# SHA-256. The version is the one of the MSIX package.
+# Build the Chocolatey package from the release ZIP, MSIX and public certificate.
+# Download all three files into the same directory before using -Release.
 #
 #   packaging\chocolatey\pack.ps1 -Package out\TileinStart_1.2.3.0_x64.msix `
 #       -Certificate out\TileinStart-devcert.cer `
 #       -Release https://github.com/LeBenco/TileinStart/releases/download/v1.2.3
 #
-# Without -Release the scripts name the two files where they are: a package to check on this
-# machine with check.ps1, not to publish. The result is build\chocolatey\tileinstart.1.2.3.nupkg.
+# Without -Release, create a local ZIP for the installation test.
 param(
     [Parameter(Mandatory)] [string] $Package,
     [Parameter(Mandatory)] [string] $Certificate,
@@ -28,17 +26,16 @@ try {
 } finally {
     $archive.Dispose()
 }
-if ($identity.Name -ne 'Benco.TileinStart' -or $identity.Version -notmatch '^(\d+\.\d+\.\d+)\.0$') {
+if ($identity.Name -ne 'Benco.TileinStart' -or $identity.ProcessorArchitecture -ne 'x64' -or $identity.Version -notmatch '^(\d+\.\d+\.\d+)\.0$') {
     throw "$Package is not a Tile in Start package of a version X.Y.Z.0 ($($identity.Name) $($identity.Version))."
 }
 $version = $Matches[1]
 
-# The certificate that the package installs must be the one that signs the MSIX package.
-$thumbprint = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($Certificate).Thumbprint
-$signer = (Get-AuthenticodeSignature -LiteralPath $Package).SignerCertificate
-if (!$signer -or $signer.Thumbprint -ne $thumbprint) {
-    throw "$Package is not signed by $Certificate."
+if ((Split-Path -Leaf $Package) -cne "TileinStart_$version.0_x64.msix") {
+    throw "The MSIX filename does not match version $version."
 }
+$zip = & (Join-Path $PSScriptRoot 'bundle.ps1') -Package $Package -Certificate $Certificate -VerifyOnly:([bool]$Release)
+$thumbprint = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($Certificate).Thumbprint
 
 function Get-Address([string] $file) {
     if ($Release) { return "$($Release.TrimEnd('/'))/$(Split-Path -Leaf $file)" }
@@ -46,9 +43,9 @@ function Get-Address([string] $file) {
 }
 $values = @{
     '@VERSION@' = $version
-    '@PACKAGE_URL@' = Get-Address $Package
+    '@ZIP_URL@' = Get-Address $zip
+    '@ZIP_SHA256@' = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     '@PACKAGE_SHA256@' = (Get-FileHash -LiteralPath $Package -Algorithm SHA256).Hash.ToLowerInvariant()
-    '@CERTIFICATE_URL@' = Get-Address $Certificate
     '@CERTIFICATE_SHA256@' = (Get-FileHash -LiteralPath $Certificate -Algorithm SHA256).Hash.ToLowerInvariant()
     '@CERTIFICATE_THUMBPRINT@' = $thumbprint
 }

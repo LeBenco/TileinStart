@@ -33,9 +33,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The Chocolatey package names the files of the release and their SHA-256. They are taken
-      # from the published release itself, not built again.
-      - name: Download the published package and its certificate
+      # Compare the published ZIP with the standalone MSIX and certificate before packaging.
+      - name: Download the release ZIP, MSIX and certificate
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,10 +53,11 @@ jobs:
 
           $version = $env:RELEASE_TAG.Substring(1)
           $package = "TileinStart_${version}.0_x64.msix"
+          $zip = "TileinStart_${version}.0_x64.zip"
           gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --dir build/release `
-            --pattern $package --pattern 'TileinStart-devcert.cer'
-          if ($LASTEXITCODE -ne 0) {
-            throw "The release $env:RELEASE_TAG does not provide $package and TileinStart-devcert.cer."
+            --pattern $zip --pattern $package --pattern 'TileinStart-devcert.cer'
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "build/release/$zip" -PathType Leaf)) {
+            throw "Expected $zip, $package and TileinStart-devcert.cer in release $env:RELEASE_TAG."
           }
 
           "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
@@ -80,7 +80,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # The real installation: Chocolatey downloads the published files on this runner.
+      # Chocolatey downloads just the ZIP on this runner.
       - name: Check that the package installs and uninstalls
         shell: powershell
         run: ./packaging/chocolatey/check.ps1 -Version $env:PACKAGE_VERSION -Certificate build/release/TileinStart-devcert.cer

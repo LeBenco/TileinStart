@@ -192,7 +192,7 @@ jobs:
           "SETUP_SHA256=$setupHash" >> $env:GITHUB_ENV
           "Package: $env:PACKAGE_PATH`nSHA-256: $hash`n`nSetup program: $env:SETUP_PATH`nSHA-256: $setupHash" >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Publish the release, the setup program, the package and its certificate
+      - name: Publish the release including the Chocolatey ZIP
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -202,6 +202,10 @@ jobs:
           if ($actualHash -cne $env:PACKAGE_SHA256 -or $actualSetupHash -cne $env:SETUP_SHA256) {
             throw 'The package or the setup program changed after validation; publication is blocked.'
           }
+
+          $zip = ./packaging/chocolatey/bundle.ps1 -Package $env:PACKAGE_PATH -Certificate out/TileinStart-devcert.cer
+          $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "Chocolatey ZIP: $(Split-Path -Leaf $zip)`nSHA-256: $zipHash" >> $env:GITHUB_STEP_SUMMARY
 
           gh release view "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" *> $null
 
@@ -217,6 +221,7 @@ jobs:
             gh release upload "$env:RELEASE_TAG" `
               "$env:SETUP_PATH" `
               "$env:PACKAGE_PATH" `
+              "$zip" `
               'out/TileinStart-devcert.cer' `
               'out/TileinStart-update.txt' `
               --repo "$env:GITHUB_REPOSITORY" `
@@ -225,6 +230,7 @@ jobs:
             gh release create "$env:RELEASE_TAG" `
               "$env:SETUP_PATH" `
               "$env:PACKAGE_PATH" `
+              "$zip" `
               'out/TileinStart-devcert.cer' `
               'out/TileinStart-update.txt' `
               --repo "$env:GITHUB_REPOSITORY" `

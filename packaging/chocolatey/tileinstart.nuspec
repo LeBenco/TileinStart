@@ -32,7 +32,7 @@ Tile in Start is distributed as an MSIX package signed with its author's own cer
 
 ### Package information
 
-This package downloads the MSIX package and its certificate from the official GitHub release and verifies their SHA-256. It adds the certificate to the Trusted People store of the computer, then installs Tile in Start for the user who runs Chocolatey. Open Tile in Start from the Start menu afterwards: its settings let you turn it on.
+This package downloads one ZIP from the official GitHub release. It verifies the SHA-256 checksums of the ZIP, the MSIX and the public certificate. It adds the certificate to the Trusted People store of the computer, then installs Tile in Start for the user who runs Chocolatey. Open Tile in Start from the Start menu afterwards to turn it on.
 
 Before Windows 10 version 2004, Windows installs a package that does not come from the Store only when its **Sideload apps** setting is on. On those versions the package turns it on when it is off.
 

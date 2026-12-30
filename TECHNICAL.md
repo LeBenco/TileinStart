@@ -70,7 +70,7 @@ Use an unlocked Hyper-V test VM with PowerShell Direct. Save the [guest credenti
 
 - [Tests](.github/workflows/tests.yml) runs on demand or during a release. It runs the off-screen tests, builds the MSIX and setup, and checks Chocolatey installation and removal.
 - [Release](.github/workflows/release.yml) runs when you push a version tag or select an existing tag manually. It checks the tag against the executable and manifest, then signs the MSIX built from the tested executable using the publisher’s PFX from GitHub Actions secrets. It verifies the signature and publishes the files, [release notes](CHANGELOG.md) and `TileinStart-update.txt` with the package size and SHA-256 hash.
-- [Chocolatey](.github/workflows/chocolatey.yml) packages and tests a published release on demand. Submission is optional.
+- [Chocolatey](.github/workflows/chocolatey.yml) packages and tests a published release on demand. Submission is optional. The release workflow [bundles the signed MSIX and public certificate](packaging/chocolatey/bundle.ps1) in a ZIP. The Chocolatey workflow checks both files against the standalone release assets. Installation downloads only the ZIP and checks all three SHA-256 hashes before trusting the certificate.
 
 ## Translations
 
