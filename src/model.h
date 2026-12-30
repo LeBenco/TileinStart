@@ -54,6 +54,7 @@ struct Section {
 struct App {
     wstring id, name, link;
 };
+constexpr wchar_t widgetPrefix[]=L"widget:"; // Then the identifier that Windows 11 gives the widget.
 struct Tile {
     App app;
     wstring title, image;
@@ -65,7 +66,6 @@ struct Tile {
     int labels=UseGlobal, opacity=-1, trim=UseGlobal; // trim: -1 follow global, 0 off, 1 on.
     int replacePlate=UseGlobal; // Same three values. Only matters while the tile follows the general colour.
     int notifications=UseGlobal; // A folder adds up those of its tiles: it has no choice of its own.
-    wstring widget{}; // The widget of Windows 11 shown in place of the icon, by its identifier there. Empty for none.
     // While this tile is an open folder. A negative opacity follows the general setting.
     unsigned folderColor=0x100f12;
     int folderOpacity=-1;
@@ -74,9 +74,17 @@ struct Tile {
     vector<Tile> children{}; // Two or more tiles. Folders are never nested.
     vector<Section> sections{}; // Empty while the folder is a single unnamed group.
     bool folder() const {return !children.empty();}
+    bool widget() const {return app.id.rfind(widgetPrefix,0)==0;}
     void tidy(); // Drops empty sections, and a last one that says nothing.
 };
 constexpr int largestSpan=3; // A tile spans up to this many places each way.
+constexpr int narrowestWidget=2; // A widget cannot be read on fewer places across.
+// A tile as it is when it is added.
+inline Tile newTile(const App& app) {
+    Tile tile{app,app.name,{}};
+    if (tile.widget()) tile.width=tile.height=narrowestWidget;
+    return tile;
+}
 // The places a tile takes from its own, in a group that is "across" places wide.
 struct Span {
     int across=1, down=1;

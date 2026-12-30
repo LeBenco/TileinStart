@@ -251,6 +251,7 @@ public:
     Element card(const JsonObject& pattern,const IJsonValue& data) const {
         const Scope scope{data,data,0,light};
         Element body;
+        body.link=page(pattern,scope);
         body.down=side(word(pattern,L"verticalContentAlignment",scope));
         body.children=list(pattern,L"body",scope);
         return body;
@@ -261,6 +262,12 @@ private:
     }
     static wstring word(const JsonObject& object,const wchar_t* key,const Scope& scope) {return written(get(object,key,scope));}
     static bool flag(const JsonObject& object,const wchar_t* key,const Scope& scope) {return holds(get(object,key,scope));}
+    static wstring page(const JsonObject& object,const Scope& scope) {
+        const auto action=get(object,L"selectAction",scope);
+        if (!action || action.ValueType()!=JsonValueType::Object) return {};
+        auto address=word(action.GetObject(),L"url",scope);
+        return address.rfind(L"https://",0)==0?address:wstring();
+    }
     // "60px" or "60". Nothing for a word, such as "auto".
     static std::optional<float> units(const wstring& text) {
         wchar_t* end=nullptr;
@@ -301,6 +308,7 @@ private:
     std::optional<Element> read(const JsonObject& object,const Scope& scope,bool column) const {
         if (object.HasKey(L"isVisible") && !flag(object,L"isVisible",scope)) return {};
         Element element;
+        element.link=page(object,scope);
         element.spacing=gap(word(object,L"spacing",scope));
         element.line=flag(object,L"separator",scope);
         element.least=units(word(object,L"minHeight",scope)).value_or(0.f);
@@ -588,6 +596,11 @@ std::set<wstring> addresses(const Element& element) {
     if (element.kind==Kind::Picture && !element.address.empty()) all.insert(element.address);
     for (const auto& child:element.children) all.merge(addresses(child));
     return all;
+}
+wstring link(const Element& element) {
+    if (!element.link.empty()) return element.link;
+    for (const auto& child:element.children) if (auto inside=link(child);!inside.empty()) return inside;
+    return {};
 }
 void draw(Graphics& g,const Card& card,const RectF& area,bool pictures,bool texts) {
     if (area.Width<=0 || area.Height<=0) return;

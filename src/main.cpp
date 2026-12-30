@@ -186,8 +186,8 @@ struct TileTip {
 
     // The name when the tile does not show it, or else its notifications: how many, then the last
     // ones, whatever the size of the tile.
-    static wstring text(const Appearance& style,const Tile& tile,const Notice& notice={},bool widget=false) {
-        if (!notice.count && !widget && showsLabel(style,tile)) return {};
+    static wstring text(const Appearance& style,const Tile& tile,const Notice& notice={}) {
+        if (!notice.count && !tile.widget() && showsLabel(style,tile)) return {};
         wstring lines=tile.folder()?tile.title:tile.app.name;
         if (!notice.count) return lines;
         if (!lines.empty()) lines+=L", ";
@@ -214,7 +214,7 @@ struct TileTip {
         if (hit.kind!=TileHit) return;
         if (name.empty()) {
             const auto notice=noticeOf(tileOf(hit));
-            auto caption=text(currentStyle(),tileOf(hit),notice,cardOf(currentStyle(),tileOf(hit),spanOf(tileOf(hit),largestSpan))!=nullptr);
+            auto caption=text(currentStyle(),tileOf(hit),notice);
             if (caption.empty()) return;
             if (!window) {
                 window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE,TOOLTIPS_CLASSW,nullptr,
@@ -364,7 +364,7 @@ void icons() {
         }
     }
     for (const auto& group:layout.groups) for (const auto& tile:group.tiles) {
-        if (!showsContents(tile)) need(tile);
+        if (!showsContents(tile) && !tile.widget()) need(tile);
         for (const auto& child:tile.children) need(child);
     }
     for (auto it=images.begin();it!=images.end();)
@@ -732,9 +732,11 @@ void preview(PointF p) {
         probe.X-=std::clamp(std::floor((probe.X-floating.X)/step),0.f,static_cast<float>(size.across-1))*step;
         probe.Y-=std::clamp(std::floor((probe.Y-floating.Y)/step),0.f,static_cast<float>(size.down-1))*step;
     }
+    const auto find=[&](bool merge) {return motion.original.target(probe,pressed.kind==Heading,pressed.group,pressed.index,merge);};
     auto target=p.Y<head || p.Y>=height-foot?reorder::Target{}:
-        motion.original.target(probe,pressed.kind==Heading,pressed.group,pressed.index,
-                               pressed.kind==TileHit && !tileOf(pressed).folder());
+        find(pressed.kind==TileHit && !tileOf(pressed).folder() && !tileOf(pressed).widget());
+    // A widget stays out of the folders, where a tile has a single place.
+    if (target.onto>=0 && layout.groups[target.destination].tiles[target.onto].widget()) target=find(false);
     if (motion.target==target) {invalidateMotion();return;}
     motion.from.advance(motion.to,motion.progress());
     motion.target=target;
@@ -1909,7 +1911,7 @@ template<class Look> void eachTile(Look look) {
 int wantedNotifications() {
     int wanted=NoNotifications;
     eachTile([&](const Tile& tile,const Span&) {
-        if (!tile.folder()) wanted=std::max(wanted,notificationMode(currentStyle(),tile));
+        if (!tile.folder() && !tile.widget()) wanted=std::max(wanted,notificationMode(currentStyle(),tile));
     });
     return wanted;
 }
@@ -1942,7 +1944,7 @@ void sortNotifications() {
     };
     if (apps) for (const auto& app:apps->apps) add(app);
     for (const auto& group:layout.groups) for (const auto& tile:group.tiles) {
-        if (!tile.folder()) add(tile.app);
+        if (!tile.folder() && !tile.widget()) add(tile.app);
         for (const auto& child:tile.children) add(child.app);
     }
     decltype(messages) sorted;
@@ -2023,33 +2025,52 @@ void run(App app) {
         PostMessageW(hwnd,launched,n,0);
     });
 }
-enum Action { Edit=1, Remove, Reload, Customize, Open, Dissolve, Clear };
-int folderMenu(const RectF& tile,bool mouse,bool notified) {
-    POINT point{static_cast<LONG>((tile.X+20)*dpi),static_cast<LONG>((tile.Y+tile.Height/2)*dpi)};
+// "Widget" is the first one offered. The others follow it.
+enum Action { Edit=1, Remove, Reload, Customize, Open, Dissolve, Clear, Widget };
+// Of a folder or of a widget. That of an application comes from the Shell.
+int tileMenu(const Tile& tile,const RectF& area,bool mouse) {
+    POINT point{static_cast<LONG>((area.X+20)*dpi),static_cast<LONG>((area.Y+area.Height/2)*dpi)};
     if (mouse) GetCursorPos(&point);
     else ClientToScreen(hwnd,&point);
     HMENU menu=CreatePopupMenu();
     if (!menu) return 0;
-    AppendMenuW(menu,MF_STRING,Open,tr(L"Open folder"));
+    if (tile.folder()) AppendMenuW(menu,MF_STRING,Open,tr(L"Open folder"));
     AppendMenuW(menu,MF_STRING,Edit,tr(L"Customize…\tF2"));
-    AppendMenuW(menu,MF_STRING,Dissolve,tr(L"Move all tiles out of the folder"));
-    if (notified) AppendMenuW(menu,MF_STRING,Clear,tr(L"Clear notifications"));
+    if (tile.folder()) AppendMenuW(menu,MF_STRING,Dissolve,tr(L"Move all tiles out of the folder"));
+    else AppendMenuW(menu,MF_STRING,Remove,tr(L"Remove tile\tDel"));
+    if (noticeOf(tile).count>0) AppendMenuW(menu,MF_STRING,Clear,tr(L"Clear notifications"));
     SetForegroundWindow(hwnd);
     const int id=sidebar::trackPopup(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point,hwnd);
     DestroyMenu(menu);
     PostMessageW(hwnd,WM_NULL,0,0);
     return id;
 }
-int backgroundMenu() {
-    POINT point{};
-    GetCursorPos(&point);
+// The widgets offered while the menu of an empty place is open, and their list in it.
+vector<App> offeredWidgets;
+HMENU widgetList=nullptr;
+// Fills the list when it opens, so that the menu itself never waits for Windows.
+void listWidgets() {
+    if (GetMenuItemCount(widgetList)) return;
+    offeredWidgets.clear();
+    for (const auto& [id,title]:widgets::offers()) {
+        auto name=title;
+        for (size_t at=0;(at=name.find(L'&',at))!=wstring::npos;at+=2) name.insert(at,1,L'&');
+        const App app{widgetPrefix+id,title,{}};
+        AppendMenuW(widgetList,layout.find(app.id)?MF_CHECKED|MF_GRAYED:MF_STRING,Widget+offeredWidgets.size(),name.c_str());
+        offeredWidgets.push_back(app);
+    }
+}
+int backgroundMenu(const POINT& point) {
     HMENU menu=CreatePopupMenu();
     if (!menu) return 0;
+    widgetList=widgets::available()?CreatePopupMenu():nullptr;
+    if (widgetList) AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(widgetList),tr(L"Add a widget"));
     AppendMenuW(menu,MF_STRING,Reload,tr(L"Refresh pins\tF5"));
     AppendMenuW(menu,MF_STRING,Customize,tr(L"Tile in Start settings…"));
     SetForegroundWindow(hwnd);
     int id=sidebar::trackPopup(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point,hwnd);
-    DestroyMenu(menu);
+    DestroyMenu(menu); // Its list goes with it.
+    widgetList=nullptr;
     PostMessageW(hwnd,WM_NULL,0,0);
     return id;
 }
@@ -2242,7 +2263,7 @@ void previewTile(const Tile& tile,const Picture& image) {
         shown->height=tile.height;
         arrangeHits();
     }
-    if (!tile.widget.empty() || (before && !before->widget.empty())) readWidgets();
+    if (tile.widget()) readWidgets();
     if (recolored) openSample(tile.app.id);
     refreshFolder();
     forgetFrame();
@@ -2251,7 +2272,6 @@ void previewTile(const Tile& tile,const Picture& image) {
 void action(Hit hit,int id) {
     if (busy) return;
     busy=true;
-    if (!id) id=backgroundMenu();
     trace(L"action\t"+to_wstring(id)+(hit.kind==TileHit?L"\t"+tileOf(hit).app.id:wstring()));
     bool changed=false;
     if (id==Reload) requestSync();
@@ -2278,7 +2298,6 @@ void action(Hit hit,int id) {
                 if (!contents || tilePreview->image!=contents) images[key(tile)]=tilePreview->image;
             }
             tilePreview.reset();
-            readWidgets();
             closeSample();
             forgetFrame();
         } else if (tile.folder()) {
@@ -2299,6 +2318,7 @@ void action(Hit hit,int id) {
         save();
         icons();
     }
+    readWidgets();
     busy=false;
     apply();
     redraw();
@@ -2323,6 +2343,21 @@ Hit programTile(const App& app) {
     }
     return {};
 }
+// Gives the focus to the tile of an application, and brings it into view.
+void focusTile(const App& app) {
+    focus=programTile(app);
+    if (focus.kind==TileHit) {
+        const auto x=focus.rect.X,y=focus.rect.Y;
+        const auto visible=std::clamp(y,head,std::max(head,height-foot-focus.rect.Height));
+        const auto shown=std::clamp(x,margin,std::max(margin,width-12-focus.rect.Width));
+        if (visible!=y || shown!=x) {
+            offset+=y-visible;
+            sideways+=x-shown;
+            focus=programTile(app);
+        }
+    }
+    redraw();
+}
 // The popup pumps messages. Keep a copy even if the catalog refreshes meanwhile.
 void applicationMenu(const App& app,const RectF& row,bool mouse,Hit tile={}) {
     if (busy || app.id.empty()) return;
@@ -2342,18 +2377,7 @@ void applicationMenu(const App& app,const RectF& row,bool mouse,Hit tile={}) {
         endTree();
         endSearch();
         apply();
-        focus=programTile(app);
-        if (focus.kind==TileHit) {
-            const auto x=focus.rect.X,y=focus.rect.Y;
-            const auto visible=std::clamp(y,head,std::max(head,height-foot-focus.rect.Height));
-            const auto shown=std::clamp(x,margin,std::max(margin,width-12-focus.rect.Width));
-            if (visible!=y || shown!=x) {
-                offset+=y-visible;
-                sideways+=x-shown;
-                focus=programTile(app);
-            }
-        }
-        redraw();
+        focusTile(app);
         return;
     } else if (choice==MenuChoice::EditTile || choice==MenuChoice::UnpinTile) {
         endTree();
@@ -2366,21 +2390,42 @@ void applicationMenu(const App& app,const RectF& row,bool mouse,Hit tile={}) {
     }
     apply();
 }
+// The widget goes where a tile dropped at this point of the menu would. Where none can be
+// dropped, it goes with the new applications.
+void addWidget(const App& app,const PointF& p) {
+    if (p.Y<head || p.Y>=height-foot || !boardOf(layout.groups).receive(layout,newTile(app),{p.X+sideways,p.Y+offset})) pinProgram(layout,app);
+    trace(L"widget-added\t"+app.id);
+    save();
+    apply();
+    readWidgets();
+    focusTile(app);
+}
+void emptyMenu() {
+    POINT point{};
+    GetCursorPos(&point);
+    auto inside=point;
+    ScreenToClient(hwnd,&inside);
+    busy=true;
+    const int id=backgroundMenu(point);
+    busy=false;
+    if (id>=Widget) addWidget(offeredWidgets.at(static_cast<size_t>(id)-Widget),{static_cast<float>(inside.x)/dpi,static_cast<float>(inside.y)/dpi});
+    else action({},id);
+}
 
 // Pass a snapshot. A modal Shell menu can dispatch a refresh or destroy either list.
 void gridMenu(Hit hit,bool mouse) {
     if (busy || hit.kind==Heading) return;
-    if (hit.kind==TileHit && tileOf(hit).folder()) {
+    if (hit.kind==TileHit && (tileOf(hit).folder() || tileOf(hit).widget())) {
         busy=true;
-        const int id=folderMenu(hit.rect,mouse,noticeOf(tileOf(hit)).count>0);
+        const int id=tileMenu(tileOf(hit),hit.rect,mouse);
         busy=false;
         if (id==Open) openFolder(tileOf(hit).app.id);
-        else if (id==Dissolve || id==Edit) action(hit,id);
+        else if (id==Dissolve || id==Edit || id==Remove) action(hit,id);
         else if (id==Clear) clearNotifications(tileOf(hit));
         apply();
     } else if (hit.kind==TileHit)
         applicationMenu(App(tileOf(hit).app),hit.rect,mouse,hit);
-    else action({},0);
+    else emptyMenu();
 }
 void resultMenu(int index,bool mouse=false) {
     // A setting or a command is not an application of the Start menu: nothing to pin or to uninstall.
@@ -2514,11 +2559,20 @@ void showSidebarMenu(const Hit& hit) {
     } else if (GetForegroundWindow()!=hwnd) hideMenu();
     apply();
 }
+// The page that the card of a widget gives. A card without one has nothing more to show.
+void openWidget(const Tile& tile) {
+    const auto card=cardOf(currentStyle(),tile,spanOf(tile,currentStyle().columns));
+    const auto address=card?cards::link(card->body):wstring();
+    if (address.empty()) return;
+    hideMenu();
+    ShellExecuteW(hwnd,L"open",address.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+}
 void click(Hit h) {
     if (drawer && h.kind!=Applications) endTree();
     switch (h.kind) {
     case TileHit:
         if (tileOf(h).folder()) openFolder(tileOf(h).app.id);
+        else if (tileOf(h).widget()) openWidget(tileOf(h));
         else run(tileOf(h).app);
         break;
     case Refresh: requestSync();break;
@@ -2700,6 +2754,9 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
     if (busy && forwardProgramMenu(m,wp,lp,menuResult)) return menuResult;
     if (m==taskbarCreated && taskbarCreated) {refreshButton();return 0;}
     switch (m) {
+    case WM_INITMENUPOPUP:
+        if (widgetList && wp==reinterpret_cast<WPARAM>(widgetList)) {listWidgets();return 0;}
+        break;
     case WM_CTLCOLOREDIT:
         if ((editing && lp==reinterpret_cast<LPARAM>(editing->field)) ||
             (finder && lp==reinterpret_cast<LPARAM>(finder->field)))

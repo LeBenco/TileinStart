@@ -51,10 +51,9 @@ struct Notice {
     unsigned color=0; // Behind their number.
     vector<notifications::Message> latest{}; // Three at most, the last one first. None when only their number is wanted.
 };
-// The widget that a tile shows, once it has the places for it: two at least across. Its height
-// gives the size of the widget.
+// The widget that a tile shows. The height of the tile gives the size of the widget.
 std::optional<widgets::Choice> widgetOf(const Appearance&,const Tile&,Span size);
-// The contents of that widget, once Windows has given them. The tile shows its icon without them.
+// The contents of that widget, once Windows has given them. The tile shows its name without them.
 std::shared_ptr<const cards::Card> cardOf(const Appearance&,const Tile&,Span size);
 // "size" gives the places that the rectangle spans.
 // A tile, everything but the text of its caption, or that text alone.

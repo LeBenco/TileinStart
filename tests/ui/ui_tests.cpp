@@ -725,7 +725,7 @@ HWND openEditor(const Menu& menu,const wstring& id,int entry=1) {
     for (int i=0;i<entry;++i) input::key(VK_DOWN,true);
     input::key(VK_RETURN);
     HWND editor=nullptr;
-    until([&] {editor=dialog(menu,TITLE);return editor!=nullptr;},L"the editor of the tile opens",10000);
+    until([&] {editor=dialog(menu,RESET_TILE);return editor!=nullptr;},L"the editor of the tile opens",10000);
     return editor;
 }
 Tile savedTile(const Menu& menu,const wstring& id) {
@@ -1677,6 +1677,8 @@ void dialogTexts() {
         auto layout=fixture();
         layout.style.language=language;
         layout.merge(1,1,1,0);
+        const App widget{wstring(widgetPrefix)+L"TisTest",L"Widget",{}};
+        layout.add(1,widget);
         Menu menu(&layout);
         const wstring in=wstring(L" in ")+language;
         int measured=0;
@@ -1697,6 +1699,9 @@ void dialogTexts() {
         expect(!folderId.empty(),L"the prepared folder is not on screen");
         editor=openEditor(menu,folderId,2);
         measured+=textsFit(editor,L"the editor of a folder"+in);
+        press(editor,IDCANCEL);
+        editor=openEditor(menu,widget.id);
+        measured+=textsFit(editor,L"the editor of a widget"+in);
         press(editor,IDCANCEL);
         say(L"   "+std::to_wstring(measured)+L" texts measured"+in);
     }

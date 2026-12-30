@@ -46,9 +46,11 @@ Notifications are read on your PC each time the menu opens. They are neither sto
 
 ### Widgets
 
-On Windows 11, a tile can show a widget in place of its icon: weather, stocks, sports and the others that Windows offers. Right-click a tile, choose **Customize…** and pick one under **Windows widget in place of the icon**. The tile needs at least two places across, and its height selects a small, medium or large widget. Click the tile to open its app, as usual.
+On Windows 11, the menu can show widgets: weather, stocks, sports and others that your apps offer. Right-click an empty place in the menu, choose **Add a widget** and pick one. It becomes a tile where you clicked. A check mark shows the ones you already have.
 
-Widgets need the installed version of Tile in Start and the Windows widget service. Otherwise the list does not appear and tiles keep their icons. Buttons and fields in a widget are left out. Each widget decides when its own data changes.
+Move a widget like any other tile. It cannot go in a folder. Right-click it to remove it, or choose **Customize…** to set its size and background. It takes at least two places across, and its height selects a small, medium or large widget. Click it to open the page it links to.
+
+Widgets need the installed version of Tile in Start and the Windows widget service. Otherwise **Add a widget** does not appear. Buttons and fields in a widget are left out. Each widget decides when its own data changes. A widget shows only its name until its data arrives.
 
 Microsoft does not document how other programs can show widgets, so a Windows update may break this feature. Widgets get their data from their own apps. Tile in Start only downloads the pictures they refer to, while the menu is open.
 

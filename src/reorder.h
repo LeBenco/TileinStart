@@ -772,6 +772,28 @@ struct Board {
         for (auto* tiles:{&source,&target}) seat(*tiles,places(*tiles,across));
         return true;
     }
+    // Takes in a tile that no group has yet, where one dropped at this point would go. Returns
+    // false, and changes nothing, where none can be dropped.
+    bool receive(Layout& draft,const Tile& tile,const PointF& p) const {
+        // The tile comes from a group of its own, out of the reach of every other. This group
+        // counts one more tile, or the others would no longer arrange themselves.
+        Block outside;
+        outside.count=2;
+        outside.places={0};
+        outside.spans={spanOf(tile,across)};
+        outside.lines=outside.reach={outside.spans[0].across};
+        outside.column=outside.savedColumn=farthest;
+        outside.place.rows=1'000'000;
+        auto board=*this;
+        board.update(outside);
+        board.blocks.push_back(outside);
+        const int source=static_cast<int>(blocks.size());
+        auto next=draft;
+        next.groups.push_back({{},{tile}});
+        if (!board.project(next,source,0,board.target(p,false,source,0))) return false;
+        draft=std::move(next);
+        return true;
+    }
     bool project(Layout& draft,int group,int index,const Target& dest) const {
         if (dest.destination<0 || group<0 || group>=static_cast<int>(blocks.size())) return false;
         int before=dest.before;

@@ -2,10 +2,10 @@
 #include "card.h"
 #include <tuple>
 
-// The widgets of Windows 11, that a tile can show in place of its icon. Microsoft does not
-// document how a program other than Windows hosts them: a version of Windows may refuse it one
-// day. The tiles then show their icons, as they do before Windows 11, without the widget service,
-// or when this program is not installed as a package.
+// The widgets of Windows 11, each on a tile of its own. Microsoft does not document how a program
+// other than Windows hosts them: a version of Windows may refuse it one day. None is then
+// offered and their tiles only show their names, as happens before Windows 11, without the widget
+// service, or when this program is not installed as a package.
 namespace tis::widgets {
 // A widget that an application of this computer offers.
 struct Offer {
@@ -30,8 +30,9 @@ void show(const std::set<Choice>&);
 void rest(); // The menu is closed: nothing is followed any more. The last cards stay.
 void take(); // Once the message has come.
 std::shared_ptr<const cards::Card> card(const Choice&); // Nothing until it is read.
-// Reads what the applications offer, then posts this message to this window.
-void list(HWND window,UINT message);
-vector<Offer> offers();
+// Whether the applications offer any, as it was last read. It is read again for the next time.
+// The first time, true while Windows is still answering: its service can take a second to start.
+bool available();
+vector<Offer> offers(); // Waits for the first reading.
 void stop(); // Before the program ends.
 }

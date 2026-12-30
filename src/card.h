@@ -5,8 +5,8 @@
 
 // The contents of a widget: an Adaptive Card, that is a template and the data that fill it, both
 // in JSON (https://adaptivecards.io). Only what a card shows is read: its texts, its pictures and
-// how they are laid out. Its fields and its buttons are left out, as a tile only starts its
-// application.
+// how they are laid out, with the page that a click opens. Its fields and its buttons are left
+// out.
 namespace tis::cards {
 enum class Kind : std::uint8_t { Text, Picture, Stack, Row };
 enum class Side : std::uint8_t { Start, Middle, End };
@@ -25,6 +25,7 @@ struct Element {
     Width sizing=Width::Share; // Of a column, in a row. "width" is then a share, or units.
     float width=0,height=0;  // Of a picture. Zero follows its proportions.
     vector<Element> children{};
+    wstring link{};          // The page that a click on it opens.
     // A text.
     wstring text{};
     float size=14;
@@ -53,7 +54,8 @@ struct Card {
 };
 // Throws when the template or the data cannot be read.
 Element read(const wstring& pattern,const wstring& data,bool light);
-std::set<wstring> addresses(const Element&);
+std::set<wstring> addresses(const Element&); // Of its pictures.
+wstring link(const Element&); // The first page it opens, itself or through what it holds. Empty for none.
 // Its grounds and its pictures, its texts, or both.
 void draw(Gdiplus::Graphics&,const Card&,const Gdiplus::RectF&,bool pictures=true,bool texts=true);
 void releaseFonts(); // Before GDI+ stops.

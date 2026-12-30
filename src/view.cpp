@@ -40,7 +40,6 @@ UINT insetEdit(HWND field,BOOL,NCCALCSIZE_PARAMS* bounds) {
     area.top+=editPadding(field,area.bottom-area.top);
     return 0;
 }
-constexpr UINT offersRead=WM_APP+1; // For the editor of a tile.
 constexpr UINT_PTR editFrameId=1;
 LRESULT CALLBACK editFrame(HWND field,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR) {
     if (msg==WM_NCDESTROY) RemoveWindowSubclass(field,editFrame,editFrameId);
@@ -209,8 +208,8 @@ static bool isLight(const Fill& ground) {
     return ground.opacity>60 && c.GetR()*299+c.GetG()*587+c.GetB()*114>156000;
 }
 std::optional<widgets::Choice> widgetOf(const Appearance& a,const Tile& t,Span size) {
-    if (t.widget.empty() || t.folder() || size.across<2) return {};
-    return widgets::Choice{t.widget,size.down-1,isLight(groundOf(a,t))};
+    if (!t.widget()) return {};
+    return widgets::Choice{t.app.id.substr(wcslen(widgetPrefix)),size.down-1,isLight(groundOf(a,t))};
 }
 std::shared_ptr<const cards::Card> cardOf(const Appearance& a,const Tile& t,Span size) {
     const auto choice=widgetOf(a,t,size);
@@ -262,8 +261,10 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
     SolidBrush fill(Color((BYTE)(back.opacity*255/100),c.GetR(),c.GetG(),c.GetB()));
     if (ground) g.FillRectangle(&fill,r);
     if (ground && hot) {SolidBrush light(Color(22,255,255,255));g.FillRectangle(&light,r);}
+    const unsigned text=isLight(back)?0x11151c:0xffffff;
     if (card) cards::draw(g,*card,r,ground,part!=TilePart::Ground);
-    else drawFace(g,a,t,image,r,size,part,notice,isLight(back)?0x11151c:0xffffff);
+    else if (!t.widget()) drawFace(g,a,t,image,r,size,part,notice,text);
+    else if (part!=TilePart::Ground) label(g,t.app.name,{r.X+7,r.Y,r.Width-14,r.Height},14,text,false,true);
     if (ground && notice.count>0) drawBadge(g,notice,r);
     if (ground && dimmed) { SolidBrush veil(Color(100,0,0,0)); g.FillRectangle(&veil,r); }
     g.Restore(state);
@@ -939,8 +940,9 @@ struct Editor {
     // For a shortcut whose icon was replaced outside this program: its target and that icon.
     wstring original{},replacement{};
     bool plated=false; // The application declares a background of its own.
-    vector<wstring> widgetIds{}; // Of the lines of the list.
 
+    bool application() const {return !copy.folder() && !copy.widget();}
+    int narrowest() const {return copy.widget()?narrowestWidget:1;}
     // The places the preview shows the tile on.
     Span shown() const {return spanOf(copy,largestSpan);}
     // The tile as the preview shows it, in the middle of the room given: its longer side is as
@@ -953,7 +955,7 @@ struct Editor {
     }
     void loadSize(HWND h) const {
         const auto show=[&](int arrows,int places) {
-            SendDlgItemMessageW(h,arrows,UDM_SETRANGE32,1,largestSpan);
+            SendDlgItemMessageW(h,arrows,UDM_SETRANGE32,static_cast<WPARAM>(arrows==WIDTH_SPIN?narrowest():1),largestSpan);
             SendDlgItemMessageW(h,arrows,UDM_SETPOS32,0,places);
         };
         show(WIDTH_SPIN,copy.width);
@@ -966,6 +968,7 @@ struct Editor {
     }
 
     void loadPicture() {
+        if (copy.widget()) return;
         pic=picture(copy,iconTrim(style,copy));
         if (!pic && copy.folder()) pic=contents;
     }
@@ -1012,22 +1015,6 @@ struct Editor {
     void showAccess(HWND h) const {
         tis::showAccess(h,notificationMode(style,copy),tr(L"Notifications"),tr(L"Notifications: <a>blocked by Windows</a>"));
     }
-    // Nothing shows where Windows has no widget to offer. A widget that is gone stays chosen.
-    void loadWidgets(HWND h) {
-        const HWND list=GetDlgItem(h,WIDGET_CTL);
-        const auto offers=widgets::offers();
-        ComboBox_ResetContent(list);
-        widgetIds.clear();
-        const auto add=[&](PCWSTR name,const wstring& id) {
-            const int index=ComboBox_AddString(list,name);
-            widgetIds.push_back(id);
-            if (id==copy.widget) ComboBox_SetCurSel(list,index);
-        };
-        add(tr(L"None"),{});
-        for (const auto& offer:offers) add(offer.name.c_str(),offer.id);
-        if (ComboBox_GetCurSel(list)<0) add(tr(L"Unavailable widget"),copy.widget);
-        if (widgetIds.size()>1) for (int id:{WIDGET_NOTE,WIDGET_CTL}) ShowWindow(GetDlgItem(h,id),SW_SHOWNA);
-    }
 
     void showImageName(HWND h) const {
         const auto name=defaultIcon()?wstring():fs::path(copy.image.empty()?replacement:copy.image).filename().wstring();
@@ -1042,10 +1029,7 @@ struct Editor {
     void load(HWND h) {
         modes(h,copy.labels,true);
         notificationModes(h,copy.notifications,true);
-        if (!copy.folder()) {
-            showAccess(h);
-            loadWidgets(h);
-        }
+        if (application()) showAccess(h);
         if (copy.opacity<0) copy.color=style.tileColor;
         loadTransparency(h);
         if (copy.scale) copy.scale=std::clamp(copy.scale,20,zoomLimit(copy));
@@ -1121,10 +1105,7 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         if (e->copy.folder()) {
             SetWindowTextW(h,tr(L"Customize folder"));
             Editor::showControls(h,Editor::folderControls,41);
-        } else {
-            Editor::showControls(h,Editor::tileControls,32);
-            widgets::list(h,offersRead);
-        }
+        } else if (e->application()) Editor::showControls(h,Editor::tileControls,32);
         e->load(h);
         SetWindowLongPtrW(h,DWLP_USER,lp);
         e->refreshControls(h);
@@ -1145,18 +1126,14 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         }
         if (result!=ColorField::Capture::Skip) return TRUE;
     }
-    if (m==WM_SETCURSOR && (wp==reinterpret_cast<WPARAM>(GetDlgItem(h,PREVIEW)) ||
+    if (m==WM_SETCURSOR && !t.widget() && (wp==reinterpret_cast<WPARAM>(GetDlgItem(h,PREVIEW)) ||
                             wp==reinterpret_cast<WPARAM>(GetDlgItem(h,IMAGEPATH)))) {
         SetCursor(LoadCursorW(nullptr,IDC_HAND));
         return TRUE;
     }
     if (m==WM_NOTIFY && lp && followsAccess(h,lp)) return TRUE;
-    if (m==offersRead) {
-        e->loadWidgets(h);
-        return TRUE;
-    }
     if (m==WM_ACTIVATE) {
-        if (LOWORD(wp)!=WA_INACTIVE && !t.folder()) e->showAccess(h);
+        if (LOWORD(wp)!=WA_INACTIVE && e->application()) e->showAccess(h);
         return FALSE;
     }
     const auto* drawing=m==WM_DRAWITEM?drawItem(lp):nullptr;
@@ -1210,7 +1187,7 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             return TRUE;
         case IDCANCEL: EndDialog(h,IDCANCEL);return TRUE;
         case RESET_TILE: {
-            Tile initial{t.app,t.app.name,{}};
+            auto initial=newTile(t.app);
             initial.children=std::move(t.children);
             initial.sections=std::move(t.sections);
             initial.newRow=t.newRow;
@@ -1233,16 +1210,6 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             t.notifications=selectedMode(h,NOTIFICATIONS_CTL);
             askAccess(t.notifications);
             e->showAccess(h);
-            break;
-        case WIDGET_CTL:
-            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
-            t.widget=e->widgetIds.at(static_cast<size_t>(ComboBox_GetCurSel(GetDlgItem(h,WIDGET_CTL))));
-            if (!t.widget.empty() && t.width<2) {
-                // Too narrow for a widget.
-                resize(t,{2,std::max(t.height,2)},singleZoom(t));
-                e->loadSize(h);
-                e->fitZoom(h);
-            }
             break;
         case HEX_COLOR: case COLORPICK: case EYEDROPPER: {
             const auto result=e->color.command(h,wp,t.color);
@@ -1276,7 +1243,7 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             if (HIWORD(wp)!=EN_CHANGE) return FALSE;
             BOOL read=FALSE;
             const int places=static_cast<int>(GetDlgItemInt(h,LOWORD(wp),&read,FALSE));
-            if (!read || places<1 || places>largestSpan) return TRUE;
+            if (!read || places<(LOWORD(wp)==WIDTH_CTL?e->narrowest():1) || places>largestSpan) return TRUE;
             const int width=LOWORD(wp)==WIDTH_CTL?places:t.width,height=LOWORD(wp)==HEIGHT_CTL?places:t.height;
             if (width==t.width && height==t.height) return TRUE;
             // A smaller tile allows less zoom: the zoom comes down with it.
@@ -1340,11 +1307,11 @@ void showUpdate(HWND settings) {StyleEditor::showUpdate(settings);}
 bool editTile(HWND parent,Tile& t,const Appearance& a,PreviewTile preview,const Picture& contents) {
     Editor data{t,{},a,preview,contents};
     int index=0;
-    if (!t.folder() && replacedIcon(t.app,data.original)) nativeIcon(t.app,data.replacement,index);
+    if (data.application() && replacedIcon(t.app,data.original)) nativeIcon(t.app,data.replacement,index);
     data.loadPicture();
     unsigned plate=0;
     data.plated=!t.folder() && appPlate(t.app,plate);
-    if (DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(ID_EDIT),parent,editor,(LPARAM)&data)!=IDOK) return false;
+    if (DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(t.widget()?ID_EDIT_WIDGET:ID_EDIT),parent,editor,(LPARAM)&data)!=IDOK) return false;
     t=std::move(data.copy);
     return true;
 }

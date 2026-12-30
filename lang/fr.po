@@ -185,6 +185,12 @@ msgstr "Personnaliser\tF2"
 msgid "Customize tile…"
 msgstr "Personnaliser la tuile…"
 
+msgid "Add a widget"
+msgstr "Ajouter un widget"
+
+msgid "Customize widget"
+msgstr "Personnaliser le widget"
+
 msgid "Remove tile\tDel"
 msgstr "Retirer la tuile\tSuppr"
 
@@ -438,15 +444,6 @@ msgstr "Texte du libellé"
 
 msgid "Show label"
 msgstr "Afficher le libellé"
-
-msgid "Windows widget in place of the icon"
-msgstr "Widget Windows à la place de l’icône"
-
-msgid "None"
-msgstr "Aucun"
-
-msgid "Unavailable widget"
-msgstr "Widget indisponible"
 
 msgid "Notifications: <a>blocked by Windows</a>"
 msgstr "Notifications : <a>bloquées par Windows</a>"

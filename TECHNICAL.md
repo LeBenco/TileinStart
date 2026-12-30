@@ -57,6 +57,8 @@ Run these commands from the repository root in Command Prompt.
 
 `build.cmd` compiles the description with `midlrt` into `build\widgets`: a C++ header, and the `Microsoft.Windows.Widgets.winmd` file that `pack.cmd` adds to the package. The manifest declares its interfaces so that Windows can carry calls to the widget service. The service refuses programs without a package, so the standalone executable never contacts it. The app draws the cards itself in [card.cpp](src/card.cpp).
 
+The service also lists widgets that the Windows board draws on its own, from the provider `PeregrineWidgets`. It refuses them to other programs, so the menu leaves them out.
+
 ### Signing a local build
 
 [pack.cmd](packaging/pack.cmd) looks for a code-signing certificate with subject `CN=Benco` in `Cert:\CurrentUser\My`, matching the publisher in [AppxManifest.xml](packaging/AppxManifest.xml). It creates a self-signed certificate if needed. The private key stays in the signing user’s certificate store. Only the public certificate is exported to `out\TileinStart-devcert.cer`.

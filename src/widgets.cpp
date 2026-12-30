@@ -38,8 +38,7 @@ using Cards=std::map<Choice,std::shared_ptr<const cards::Card>>;
 struct Demand {
     bool open=false;
     std::set<Choice> choices;
-    HWND lister=nullptr; // Waits for the offers.
-    UINT listed=0;
+    bool list=true; // Reads the offers. Always done first, so that they do not wait for the cards.
 };
 std::mutex gate;
 Demand demand;         // These three are under the gate.
@@ -49,7 +48,7 @@ HWND watcher=nullptr;  // These belong to the interface thread.
 UINT notice=0;
 Cards current;
 std::thread worker;
-wil::unique_event_nothrow stopping,wake,updated;
+wil::unique_event_nothrow stopping,wake,updated,listed;
 
 wstring text(const HString& string) {
     UINT32 length=0;
@@ -111,15 +110,19 @@ vector<ComPtr<IWidgetDefinition>> definitions() {
     check_hresult(object.As(&catalog));
     return all(catalog.Get(),&IWidgetCatalog::GetWidgetDefinitions);
 }
+// The board of Windows draws these widgets itself. Its service refuses them to any other program.
+bool reserved(const wstring& id) {return id.find(L"!!PeregrineWidgets!!")!=wstring::npos;}
 // By name. When two have the same, the name of their application follows.
 vector<Offer> readOffers() {
     vector<Offer> all;
     vector<wstring> providers;
     std::map<wstring,int,Insensitive> uses;
     for (const auto& definition:definitions()) {
+        auto id=text(definition.Get(),&IWidgetDefinition::get_Id);
+        if (reserved(id)) continue;
         ComPtr<IWidgetProviderDefinition> provider;
         check_hresult(definition->get_ProviderDefinition(&provider));
-        all.push_back({text(definition.Get(),&IWidgetDefinition::get_Id),text(definition.Get(),&IWidgetDefinition::get_DisplayTitle)});
+        all.push_back({std::move(id),text(definition.Get(),&IWidgetDefinition::get_DisplayTitle)});
         providers.push_back(text(provider.Get(),&IWidgetProviderDefinition::get_DisplayName));
         ++uses[all.back().name];
     }
@@ -341,9 +344,9 @@ void work() {
             {
                 const std::lock_guard lock(gate);
                 now=demand;
-                demand.lister=nullptr;
+                demand.list=false;
             }
-            if (now.lister) {
+            if (now.list) {
                 vector<Offer> found;
                 try {found=readOffers();}
                 catch (const winrt::hresult_error& error) {trace(L"widget-offers\t"+std::to_wstring(error.code()));}
@@ -351,7 +354,7 @@ void work() {
                     const std::lock_guard lock(gate);
                     offered=std::move(found);
                 }
-                PostMessageW(now.lister,now.listed,0,0);
+                listed.SetEvent();
             }
             // Whatever Windows answers, the program goes on, without widgets.
             try {
@@ -380,7 +383,7 @@ template<class Change> void ask(Change change) {
     static const bool packaged=update::packaged();
     if (!packaged) return;
     if (!worker.joinable()) {
-        if (FAILED(stopping.create(wil::EventOptions::ManualReset)) || FAILED(wake.create()) || FAILED(updated.create())) return;
+        if (FAILED(stopping.create(wil::EventOptions::ManualReset)) || FAILED(wake.create()) || FAILED(updated.create()) || FAILED(listed.create(wil::EventOptions::ManualReset))) return;
         worker=std::thread(work);
     }
     {
@@ -417,13 +420,16 @@ std::shared_ptr<const cards::Card> card(const Choice& choice) {
     const auto found=current.find(choice);
     return found==current.end()?nullptr:found->second;
 }
-void list(HWND window,UINT message) {
-    ask([&](Demand& next) {
-        next.lister=window;
-        next.listed=message;
-    });
+bool available() {
+    ask([](Demand& next) {next.list=true;});
+    if (!worker.joinable()) return false;
+    // Without the service, the answer comes at once.
+    if (!listed.wait(200)) return true;
+    const std::lock_guard lock(gate);
+    return !offered.empty();
 }
 vector<Offer> offers() {
+    listed.wait(5000);
     const std::lock_guard lock(gate);
     return offered;
 }

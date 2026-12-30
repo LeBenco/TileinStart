@@ -789,11 +789,30 @@ static void checkNewGroup() {
     assert(!cell.createGroup && cell.destination==0 && cell.before==5);
     assert(board.target({25,800},false,2,4).destination<0);
     assert(board.target({500,800},false,2,4).destination<0);
+    // A tile that comes from no group goes to the same places, with its own size.
+    const auto widget=newTile({L"widget:Forecast",L"Forecast",{}});
+    const auto receive=[&](const reorder::Board& on,const PointF& p,const Layout& before) {
+        draft=before;
+        const bool taken=on.receive(draft,widget,p);
+        const auto* tile=draft.find(widget.app.id);
+        checkProjection(taken==(tile!=nullptr) && (!tile || (tile->width==2 && tile->height==2)));
+        assert(taken || draft.groups.size()==before.groups.size());
+        return taken;
+    };
+    draft=data;
+    assert(receive(board,{100,700},data) && draft.groups.size()==data.groups.size() && draft.groups[1].tiles.size()==6);
+    assert(draft.groups[1].tiles[5].app.id==widget.app.id && reorder::places(draft.groups[1].tiles,3)[5]==6);
+    assert(draft.groups[2].position.cell<0); // The groups that arranged themselves still do.
+    assert(receive(board,{100,180},data) && draft.groups[0].tiles[0].app.id==widget.app.id);
+    assert(receive(board,{1100,300},data) && draft.groups.size()==data.groups.size()+1);
+    assert(draft.groups.back().tiles.size()==1 && draft.groups.back().columnBreak);
+    assert(!receive(board,{25,800},data) && !receive(board,{500,800},data));
+    assert(receive(reorder::Board({},3,1920,1152),{300,300},{}) && draft.groups.size()==1 && draft.groups[0].name==L"New group");
     data.groups[0].name=L"new group";
     const auto dest=board.target({600,900},false,2,4);
     checkProjection(board.project(data,2,4,dest));
     assert(data.groups.back().name==L"New group 2");
-    std::cout << "PASS empty space, group names, columns, tile identity and vacant cells\n";
+    std::cout << "PASS empty space, group names, columns, tile identity, vacant cells and tiles from outside\n";
 }
 
 // Every group inside the board, and no group over another.
@@ -1713,8 +1732,18 @@ static void checkFolderGestures() {
         const auto r=folderView->grid.tile(i);
         return PointF{r.X+r.Width/2,r.Y+r.Height/2};
     };
-    // The border of a tile still reorders, its middle makes a folder.
     auto to=center(0,2);
+    // A widget makes no folder, whether it is dropped or receives the other.
+    for (const int widget:{0,2}) {
+        auto& id=layout.groups[0].tiles[widget].app.id;
+        const auto own=std::exchange(id,L"widget:Forecast");
+        drag(center(0,0),to);
+        assert(gesture->valid && gesture->target.onto<0);
+        SendMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
+        settle();
+        id=own;
+    }
+    // The border of a tile still reorders, its middle makes a folder.
     drag(center(0,0),{to.X+50,to.Y});
     assert(gesture->target.onto<0);
     send(WM_MOUSEMOVE,to);
@@ -2142,6 +2171,13 @@ static void checkWidgets() {
         L"{\"type\":\"RichTextBlock\",\"inlines\":[{\"type\":\"TextRun\",\"text\":\"One\",\"color\":\"Accent\"},\" two\"]}",data);
     assert(read.size()==2 && read[0].children.size()==1 && read[0].children[0].text==L"Tue Springfield");
     assert(read[1].text==L"One two" && read[1].tint==cards::Tint::Accent && read[1].wraps);
+    // The page of a card: its own, or else the first one inside. Only a web page is opened.
+    const auto opens=[&](const wstring& own,const wstring& inside) {
+        const auto action=[](const wstring& address) {return L"\"selectAction\":{\"type\":\"Action.OpenUrl\",\"url\":\""+address+L"\"}";};
+        return cards::link(cards::read(L"{"+action(own)+L",\"body\":[{\"type\":\"TextBlock\"},{\"type\":\"Container\",\"items\":[{\"type\":\"TextBlock\","+action(inside)+L"}]}]}",data,false));
+    };
+    assert(opens(L"${if($host.isUserContextAuthenticated, 'https://example.com/a', 'https://example.com/b')}",L"https://example.com/c")==L"https://example.com/b");
+    assert(opens(L"example-widget://a",L"https://example.com/c")==L"https://example.com/c" && opens(L"file:///C:/a.exe",L"C:\\\\a.exe").empty());
     for (const wchar_t* broken:{L"",L"[]",L"{\"body\":"}) {
         bool refused=false;
         try {cards::read(broken,{},false);} catch (const winrt::hresult_error&) {refused=true;}
@@ -2201,7 +2237,7 @@ static void checkWidgets() {
     place(tall,300,146);
     assert(tall.scale<=.7f && tall.scale>.6f);
 
-    // The tile. Its height gives the size of the widget, and one place across is not enough.
+    // The tile. Its height gives the size of the widget.
     Appearance style;
     style.labels=Always;
     Tile tile;
@@ -2209,20 +2245,16 @@ static void checkWidgets() {
     tile.title=L"Label";
     tile.color=0;
     tile.opacity=100;
-    assert(!widgetOf(style,tile,{2,2}));
-    tile.widget=L"Weather";
-    assert(!widgetOf(style,tile,{1,3}) && !cardOf(style,tile,{2,2}));
+    assert(!widgetOf(style,tile,{2,2}) && TileTip::text(style,tile).empty());
+    tile.app.id=L"widget:Weather";
+    assert(!cardOf(style,tile,{2,2}) && TileTip::text(style,tile)==L"A");
     const auto asks=[&](Span size,int widget,bool light) {return widgetOf(style,tile,size)==widgets::Choice{L"Weather",widget,light};};
     assert(asks({3,1},0,false) && asks({2,2},1,false));
     tile.color=0xffffff;
     assert(asks({2,3},2,true));
     tile.opacity=20;
     assert(asks({2,3},2,false)); // The menu behind it is dark.
-    auto folder=tile;
-    folder.children={tile,tile};
-    assert(!widgetOf(style,folder,{2,2}));
-    assert(TileTip::text(style,tile).empty() && TileTip::text(style,tile,{},true)==L"A");
-    // The card replaces the icon and the caption. Without it they show.
+    // Without its card it shows its name, and neither an icon nor a caption.
     tile.color=0;
     tile.opacity=100;
     const auto icon=std::make_shared<Bitmap>(32,32,PixelFormat32bppPARGB),photo=std::make_shared<Bitmap>(60,30,PixelFormat32bppPARGB);
@@ -2243,11 +2275,11 @@ static void checkWidgets() {
     const auto red=[](const Color& pixel) {return pixel.GetRed()>200 && pixel.GetGreen()<40;};
     const auto green=[](const Color& pixel) {return pixel.GetGreen()>200 && pixel.GetRed()<40;};
     const auto white=[](const Color& pixel) {return pixel.GetRed()>160 && pixel.GetGreen()>160;};
-    assert(count(nullptr,TilePart::Whole,red)>1000 && count(nullptr,TilePart::Whole,white)>20 && count(nullptr,TilePart::Whole,green)==0);
+    assert(count(nullptr,TilePart::Whole,red)==0 && count(nullptr,TilePart::Whole,white)>10 && count(nullptr,TilePart::Ground,white)==0);
     assert(count(&shown,TilePart::Whole,red)==0 && std::abs(count(&shown,TilePart::Whole,green)-1800)<100 && count(&shown,TilePart::Whole,white)>20);
     assert(count(&shown,TilePart::Ground,white)==0 && count(&shown,TilePart::Ground,green)>1000);
     assert(count(&shown,TilePart::Caption,green)==0 && count(&shown,TilePart::Caption,white)>20);
-    std::cout << "PASS widgets: template language, dates, elements, places, scale, size asked for, card in place of the icon\n";
+    std::cout << "PASS widgets: template language, dates, elements, places, scale, size asked for, page to open, name until the card comes\n";
 }
 
 // A partial repaint has to erase the old floating tile and draw its new
