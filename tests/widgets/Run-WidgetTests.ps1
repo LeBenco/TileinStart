@@ -66,7 +66,6 @@ if (!(Get-AppxPackage -Name $service)) {
 
 $seen = Join-Path ([IO.Path]::GetTempPath()) "widget-tests-$([guid]::NewGuid().ToString('N')).txt"
 $image = [IO.Path]::GetFileNameWithoutExtension($Program)
-$task = 'TileinStartWidgetTests'
 $verdict = $null
 try {
     [void](Import-Certificate -FilePath $Certificate -CertStoreLocation Cert:\LocalMachine\TrustedPeople)
@@ -74,23 +73,21 @@ try {
     $family = (Get-AppxPackage -Name $name).PackageFamilyName
     # Without administrator rights, as the application runs: Windows hides the widget service, which
     # each user has installed, from a program that has them.
-    $command = "Invoke-CommandInDesktopPackage -PackageFamilyName '$family' -AppId TileinStart -Command '$Program' -Args '`"$seen`"'"
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))"
-    $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
-    [void](Register-ScheduledTask -TaskName $task -Action $action -Principal $principal)
-    Start-ScheduledTask -TaskName $task
+    $command = "`$ErrorActionPreference = 'Stop'; Invoke-CommandInDesktopPackage -PackageFamilyName '$family' -AppId TileinStart -Command '$Program' -Args '`"$seen`"'"
+    & $Program --unelevated "powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))"
+    if ($LASTEXITCODE) { throw "The test cannot be started without administrator rights (code 0x$($LASTEXITCODE.ToString('X8')))." }
     # The program ends its report with the verdict.
-    $until = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $begun = [DateTime]::UtcNow
+    $until = $begun.AddSeconds($TimeoutSeconds)
     do {
         Start-Sleep -Seconds 1
         $running = Get-Process -Name $image -ErrorAction SilentlyContinue
         $lines = @(if (Test-Path -LiteralPath $seen) { Get-Content -LiteralPath $seen -Encoding UTF8 })
         $verdict = $lines | Where-Object { $_ -match '^(PASS|FAIL|NOT TESTED)' } | Select-Object -Last 1
-    } while (!$verdict -and ($running -or !(Test-Path -LiteralPath $seen)) -and [DateTime]::UtcNow -lt $until)
+    } while (!$verdict -and ($running -or (!$lines -and [DateTime]::UtcNow -lt $begun.AddSeconds(60))) -and [DateTime]::UtcNow -lt $until)
     $lines | Where-Object { $_ -ne $verdict } | ForEach-Object { Note $_ }
     if (!$verdict) { $verdict = if ($running) { "FAIL no answer after $TimeoutSeconds s" } elseif ($lines) { 'FAIL the program has stopped without a verdict' } else { 'NOT TESTED: the program has not started.' } }
 } finally {
-    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
     Get-Process -Name $image -ErrorAction SilentlyContinue | Stop-Process -Force
     Get-AppxPackage -Name $name | Remove-AppxPackage
     Remove-Item -LiteralPath $trusted, $seen -Force -ErrorAction SilentlyContinue

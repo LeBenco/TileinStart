@@ -6,10 +6,14 @@
 // runs this program with its identity.
 //
 //   widget_tests.exe <report>
+//   widget_tests.exe --unelevated <command>
 //
 // The last line of the report is the verdict: "PASS", or "FAIL" or "NOT TESTED" and the reason.
+// The second form runs a command without administrator rights. A runner gives them to everything
+// it starts, and Windows hides the widget service from the programs that have them.
 #include "../../src/widgets.cpp"
 #include <wil/token_helpers.h>
+#include <aclapi.h>
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -165,6 +169,37 @@ void run() {
     host.leave();
     clean();
 }
+
+// Gives the exit code of the command, which shares the console of this program.
+DWORD runUnelevated(wstring command) {
+    wil::unique_handle own,less;
+    winrt::check_bool(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY|TOKEN_ADJUST_DEFAULT,&own));
+    winrt::check_bool(CreateRestrictedToken(own.get(),LUA_TOKEN,0,nullptr,0,nullptr,0,nullptr,&less));
+    std::array<BYTE,SECURITY_MAX_SID_SIZE> level{};
+    DWORD size=SECURITY_MAX_SID_SIZE;
+    winrt::check_bool(CreateWellKnownSid(WinMediumLabelSid,nullptr,level.data(),&size));
+    TOKEN_MANDATORY_LABEL label{{level.data(),SE_GROUP_INTEGRITY}};
+    winrt::check_bool(SetTokenInformation(less.get(),TokenIntegrityLevel,&label,sizeof(label)+size));
+    // What the command creates would otherwise only be open to administrators, not to itself.
+    wil::unique_tokeninfo_ptr<TOKEN_USER> user;
+    wil::unique_tokeninfo_ptr<TOKEN_DEFAULT_DACL> former;
+    check_hresult(wil::get_token_information_nothrow(user,own.get()));
+    check_hresult(wil::get_token_information_nothrow(former,own.get()));
+    EXPLICIT_ACCESSW access{GENERIC_ALL,GRANT_ACCESS,NO_INHERITANCE,{}};
+    BuildTrusteeWithSidW(&access.Trustee,user->User.Sid);
+    wil::unique_hlocal_ptr<ACL> list;
+    winrt::check_win32(SetEntriesInAclW(1,&access,former->DefaultDacl,wil::out_param(list)));
+    TOKEN_DEFAULT_DACL usual{list.get()};
+    winrt::check_bool(SetTokenInformation(less.get(),TokenDefaultDacl,&usual,sizeof(usual)));
+    STARTUPINFOW start{};
+    start.cb=sizeof(start);
+    wil::unique_process_information process;
+    winrt::check_bool(CreateProcessAsUserW(less.get(),nullptr,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&start,&process));
+    WaitForSingleObject(process.hProcess,60000);
+    DWORD code=0;
+    winrt::check_bool(GetExitCodeProcess(process.hProcess,&code));
+    return code;
+}
 }
 void tis::trace(const wstring& line) {
     if (line.rfind(L"widget-unread",0)==0) ++unread;
@@ -172,14 +207,19 @@ void tis::trace(const wstring& line) {
 }
 
 int wmain(int argc,wchar_t** argv) {
+    if (argc==3 && same(argv[1],L"--unelevated")) {
+        try {return static_cast<int>(runUnelevated(argv[2]));}
+        catch (const winrt::hresult_error& error) {return error.code();}
+    }
     if (argc!=2) return 2;
     report().open(argv[1],std::ios::binary);
-    if (!report() || FAILED(RoInitialize(RO_INIT_MULTITHREADED))) return 2;
+    if (!report()) return 2;
     TOKEN_ELEVATION rights{};
     if (FAILED(wil::get_token_information_nothrow(&rights)) || rights.TokenIsElevated) {
-        say(L"NOT TESTED: Windows hides the widget service from a program that has administrator rights.");
+        say(L"NOT TESTED: the program has administrator rights.");
         return 2;
     }
+    if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) return 2;
     ULONG_PTR token=0;
     Gdiplus::GdiplusStartupInput input;
     if (Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok) return 2;
