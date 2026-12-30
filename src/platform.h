@@ -48,6 +48,7 @@ MenuChoice programMenu(HWND,POINT,const App&,MenuTarget,bool notifications=false
 bool forwardProgramMenu(UINT,WPARAM,LPARAM,LRESULT&);
 using Picture=std::shared_ptr<Gdiplus::Bitmap>;
 Picture picture(const Tile&,bool trim=false);
+Picture picture(const std::string& file); // The contents of a picture file.
 // Where the icon of a shortcut comes from, so the icon picker can open on it.
 bool nativeIcon(const App&,wstring& file,int& index);
 // True when the shortcut shows another icon than its target's. Gives the target.

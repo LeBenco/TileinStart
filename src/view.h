@@ -1,6 +1,7 @@
 #pragma once
 #include "platform.h"
 #include "notifications.h"
+#include "widgets.h"
 
 namespace tis {
 using Gdiplus::Graphics;
@@ -50,10 +51,15 @@ struct Notice {
     unsigned color=0; // Behind their number.
     vector<notifications::Message> latest{}; // Three at most, the last one first. None when only their number is wanted.
 };
+// The widget that a tile shows, once it has the places for it: two at least across. Its height
+// gives the size of the widget.
+std::optional<widgets::Choice> widgetOf(const Appearance&,const Tile&,Span size);
+// The contents of that widget, once Windows has given them. The tile shows its icon without them.
+std::shared_ptr<const cards::Card> cardOf(const Appearance&,const Tile&,Span size);
 // "size" gives the places that the rectangle spans.
 // A tile, everything but the text of its caption, or that text alone.
 enum class TilePart : std::uint8_t { Whole, Ground, Caption };
-void drawTile(Graphics&,const Appearance&,const Tile&,const Picture&,RectF,bool hot=false,bool dimmed=false,Span size={},TilePart part=TilePart::Whole,const Notice& notice={});
+void drawTile(Graphics&,const Appearance&,const Tile&,const Picture&,RectF,bool hot=false,bool dimmed=false,Span size={},TilePart part=TilePart::Whole,const Notice& notice={},const cards::Card* card=nullptr);
 void releaseCaptionFont(); // Before GDI+ stops.
 // A blurred copy of a picture, to stand behind the menu: level 1 to 100. It is smaller than the
 // picture, the more so the stronger the blur, and is meant to be stretched when it is drawn.

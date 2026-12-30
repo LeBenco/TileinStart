@@ -1,0 +1,106 @@
+// The part of the widget host interface of Windows that this program uses. Microsoft publishes
+// no header for it: the names, the identifiers and the order of the members are those of the
+// description that its own host, Dev Home, published under the MIT license
+// (https://github.com/microsoft/devhome, Microsoft.Windows.Widgets.winmd).
+//
+// build.cmd compiles this file with midlrt, into the header that src\widgets.cpp uses and into
+// the .winmd file of the package. Windows reads that file to carry the calls between this
+// program and the widget service, for the interfaces that packaging\AppxManifest.xml names.
+//
+// An interface may leave out its last members, never one before them.
+import "Windows.Foundation.idl";
+
+namespace Microsoft.Windows.Widgets
+{
+    [version(1)]
+    enum WidgetSize
+    {
+        Small=0,
+        Medium=1,
+        Large=2
+    };
+}
+
+namespace Microsoft.Windows.Widgets.Hosts
+{
+    runtimeclass WidgetHostContext;
+    runtimeclass WidgetProviderDefinition;
+    runtimeclass WidgetCapability;
+    runtimeclass WidgetDefinition;
+    runtimeclass WidgetUpdatedEventArgs;
+    runtimeclass Widget;
+
+    // Who shows the widgets: Windows keeps those of each host apart.
+    [version(1), uuid(36617BAA-EDDE-5EB0-9E3C-5BCE4FDDD37A)]
+    interface IWidgetHostContext
+    {
+        String Id { get; };
+    }
+    [version(1), uuid(957C013F-5EE2-59D1-A31E-4D73730F86CE)]
+    interface IWidgetProviderDefinition
+    {
+        String Id { get; };
+        String DisplayName { get; };
+    }
+    [version(1), uuid(69D5FD91-E93D-5201-BF96-DB04BD94DF73)]
+    interface IWidgetCapability
+    {
+        Microsoft.Windows.Widgets.WidgetSize Size { get; };
+    }
+    // A widget that an application offers.
+    [version(1), uuid(010B6E50-B11D-54EF-9B19-3D2A408F8B9E)]
+    interface IWidgetDefinition
+    {
+        String Id { get; };
+        WidgetProviderDefinition ProviderDefinition { get; };
+        String DisplayTitle { get; };
+        String Description { get; };
+        Boolean AllowMultiple { get; };
+        WidgetCapability[] GetWidgetCapabilities();
+    }
+    [version(1), uuid(3E11DF0F-42EB-4747-9A35-802D98B5BCF0)]
+    interface IWidgetCatalog
+    {
+        WidgetDefinition[] GetWidgetDefinitions();
+    }
+    [version(1), uuid(2927E0DA-EAAE-5E16-B8FD-B4030D32A301)]
+    interface IWidgetUpdatedEventArgs
+    {
+    }
+    // A widget that a host shows.
+    [version(1), uuid(5E839F43-5454-46FD-8106-D6E6BC41792F)]
+    interface IWidget
+    {
+        String Id { get; };
+        String DefinitionId { get; };
+        Windows.Foundation.DateTime TemplateLastUpdated { get; };
+        Windows.Foundation.DateTime DataLastUpdated { get; };
+        Windows.Foundation.IAsyncOperation<String> GetCardTemplateAsync();
+        Windows.Foundation.IAsyncOperation<String> GetCardDataAsync();
+        Windows.Foundation.IAsyncOperation<String> GetCustomStateAsync();
+        Windows.Foundation.IAsyncOperation<Microsoft.Windows.Widgets.WidgetSize> GetSizeAsync();
+        Windows.Foundation.IAsyncAction NotifyActionInvokedAsync(String verb,String data);
+        Windows.Foundation.IAsyncAction DeleteAsync();
+        Windows.Foundation.IAsyncAction SetCustomStateAsync(String state);
+        Windows.Foundation.IAsyncAction SetSizeAsync(Microsoft.Windows.Widgets.WidgetSize size);
+        event Windows.Foundation.TypedEventHandler<Widget,WidgetUpdatedEventArgs> WidgetUpdated;
+    }
+    [version(1), uuid(0EC56173-FD86-474F-A1A0-083ED2268657)]
+    interface IWidgetHost
+    {
+        WidgetHostContext HostContext;
+        Windows.Foundation.IAsyncOperation<Widget> CreateWidgetAsync(String definitionId,Microsoft.Windows.Widgets.WidgetSize size);
+        Widget GetWidget(String widgetId);
+        Widget[] GetWidgets();
+    }
+
+    // The classes give their names to the events and to the operations that carry them.
+    [version(1)] runtimeclass WidgetHostContext : [default] IWidgetHostContext {}
+    [version(1)] runtimeclass WidgetProviderDefinition : [default] IWidgetProviderDefinition {}
+    [version(1)] runtimeclass WidgetCapability : [default] IWidgetCapability {}
+    [version(1)] runtimeclass WidgetDefinition : [default] IWidgetDefinition {}
+    [version(1)] runtimeclass WidgetCatalog : [default] IWidgetCatalog {}
+    [version(1)] runtimeclass WidgetUpdatedEventArgs : [default] IWidgetUpdatedEventArgs {}
+    [version(1)] runtimeclass Widget : [default] IWidget {}
+    [version(1)] runtimeclass WidgetHost : [default] IWidgetHost {}
+}

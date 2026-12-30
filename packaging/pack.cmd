@@ -26,6 +26,8 @@ copy /y out\TileinStart.exe build\msix\TileinStart.exe >nul || exit /b 3
 rem The same file again, which Windows starts at sign-in: see src\signin.cpp.
 mkdir build\msix\signin
 copy /y out\TileinStart.exe build\msix\signin\TileinStart.exe >nul || exit /b 3
+rem The interface of the widget host, which the manifest names: see src\widgets.idl.
+copy /y build\widgets\Microsoft.Windows.Widgets.winmd build\msix\ >nul || exit /b 3
 copy /y LICENSE build\msix\LICENSE.txt >nul || exit /b 3
 copy /y external\wil\LICENSE build\msix\WIL-LICENSE.txt >nul || exit /b 3
 copy /y external\wil\ThirdPartyNotices.txt build\msix\WIL-THIRD-PARTY-NOTICES.txt >nul || exit /b 3

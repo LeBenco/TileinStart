@@ -47,4 +47,21 @@
       </Extensions>
     </Application>
   </Applications>
+
+  <Extensions>
+    <!-- How Windows carries the calls to its widget service: see src\widgets.idl. -->
+    <Extension Category="windows.activatableClass.proxyStub">
+      <ProxyStub ClassId="00000355-0000-0000-C000-000000000046">
+        <Path>Microsoft.Windows.Widgets.winmd</Path>
+        <Interface Name="Microsoft.Windows.Widgets.Hosts.IWidget" InterfaceId="5E839F43-5454-46FD-8106-D6E6BC41792F" />
+        <Interface Name="Microsoft.Windows.Widgets.Hosts.IWidgetCapability" InterfaceId="69D5FD91-E93D-5201-BF96-DB04BD94DF73" />
+        <Interface Name="Microsoft.Windows.Widgets.Hosts.IWidgetCatalog" InterfaceId="3E11DF0F-42EB-4747-9A35-802D98B5BCF0" />
+        <Interface Name="Microsoft.Windows.Widgets.Hosts.IWidgetDefinition" InterfaceId="010B6E50-B11D-54EF-9B19-3D2A408F8B9E" />
+        <Interface Name="Microsoft.Windows.Widgets.Hosts.IWidgetHost" InterfaceId="0EC56173-FD86-474F-A1A0-083ED2268657" />
+        <Interface Name="Microsoft.Windows.Widgets.Hosts.IWidgetHostContext" InterfaceId="36617BAA-EDDE-5EB0-9E3C-5BCE4FDDD37A" />
+        <Interface Name="Microsoft.Windows.Widgets.Hosts.IWidgetProviderDefinition" InterfaceId="957C013F-5EE2-59D1-A31E-4D73730F86CE" />
+        <Interface Name="Microsoft.Windows.Widgets.Hosts.IWidgetUpdatedEventArgs" InterfaceId="2927E0DA-EAAE-5E16-B8FD-B4030D32A301" />
+      </ProxyStub>
+    </Extension>
+  </Extensions>
 </Package>

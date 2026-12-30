@@ -1,0 +1,60 @@
+#pragma once
+#include "platform.h"
+#include <cstdint>
+#include <set>
+
+// The contents of a widget: an Adaptive Card, that is a template and the data that fill it, both
+// in JSON (https://adaptivecards.io). Only what a card shows is read: its texts, its pictures and
+// how they are laid out. Its fields and its buttons are left out, as a tile only starts its
+// application.
+namespace tis::cards {
+enum class Kind : std::uint8_t { Text, Picture, Stack, Row };
+enum class Side : std::uint8_t { Start, Middle, End };
+enum class Tint : std::uint8_t { Usual, Accent, Good, Warning, Attention };
+enum class Width : std::uint8_t { Contents, Share, Fixed };
+// Sizes count the units of a widget, which is 300 of them wide.
+struct Element {
+    Kind kind=Kind::Stack;
+    float spacing=8;         // From the element before it.
+    float least=0;           // The height it takes at least.
+    bool line=false;         // Drawn between it and the element before it.
+    bool grows=false;        // Takes the height that the others leave.
+    bool framed=false;       // On a ground of its own.
+    Side across=Side::Start; // Where it stands in the width it is given.
+    Side down=Side::Start;   // Where its contents stand in its height.
+    Width sizing=Width::Share; // Of a column, in a row. "width" is then a share, or units.
+    float width=0,height=0;  // Of a picture. Zero follows its proportions.
+    vector<Element> children{};
+    // A text.
+    wstring text{};
+    float size=14;
+    bool bold=false,subtle=false,wraps=false;
+    int lines=0;             // At the most. Zero sets no limit.
+    Tint tint=Tint::Usual;
+    // A picture.
+    wstring address{};
+    bool fills=false,round=false;
+};
+// Something to draw, once the card is laid out.
+struct Shape {
+    const Element* element=nullptr;
+    Gdiplus::RectF area{};
+    bool line=false; // The line before the element, not the element.
+};
+struct Card {
+    Element body;
+    float height=304;  // The height the widget is made for.
+    bool light=false;  // Drawn on a light ground.
+    std::map<wstring,Picture> pictures{}; // By their addresses.
+    // The last layout, which the interface thread keeps for the size it was made for.
+    mutable vector<Shape> shapes{};
+    mutable Gdiplus::SizeF room{};
+    mutable float scale=0;
+};
+// Throws when the template or the data cannot be read.
+Element read(const wstring& pattern,const wstring& data,bool light);
+std::set<wstring> addresses(const Element&);
+// Its grounds and its pictures, its texts, or both.
+void draw(Gdiplus::Graphics&,const Card&,const Gdiplus::RectF&,bool pictures=true,bool texts=true);
+void releaseFonts(); // Before GDI+ stops.
+}

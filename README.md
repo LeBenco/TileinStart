@@ -44,6 +44,14 @@ Right-click a tile and choose **Clear notifications** to remove them, from the n
 
 Notifications are read on your PC each time the menu opens. They are neither stored nor sent.
 
+### Widgets
+
+On Windows 11, a tile can show a widget in place of its icon: weather, stocks, sports and the others that Windows offers. Right-click a tile, choose **Customize…** and pick one under **Windows widget in place of the icon**. The tile needs at least two places across, and its height selects a small, medium or large widget. Click the tile to open its app, as usual.
+
+Widgets need the installed version of Tile in Start and the Windows widget service. Otherwise the list does not appear and tiles keep their icons. Buttons and fields in a widget are left out. Each widget decides when its own data changes.
+
+Microsoft does not document how other programs can show widgets, so a Windows update may break this feature. Widgets get their data from their own apps. Tile in Start only downloads the pictures they refer to, while the menu is open.
+
 ### Language
 
 Tile in Start follows the Windows language and falls back to English. Choose English or French under **General → Language**. You can also [add a translation](TECHNICAL.md#translations).

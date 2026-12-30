@@ -3,6 +3,7 @@
 #include "../src/app_paths.h"
 #include "../src/start_actions.h"
 #include <functional>
+#include <winrt/base.h>
 #include <iostream>
 #include <cassert>
 #include <cstdlib>
@@ -2105,6 +2106,150 @@ static void checkNotifications() {
     std::cout << "PASS notifications: owner of each, order, folders, general and own settings, tooltip, number and message on the tile\n";
 }
 
+// The card of a widget: what its template and its data say, where its elements stand, then the
+// tile that shows it.
+static void checkWidgets() {
+    using namespace tis;
+    using cards::Element;
+    using cards::Kind;
+    const auto body=[](const wstring& elements,const wstring& data=L"",bool light=false) {
+        return cards::read(L"{\"type\":\"AdaptiveCard\",\"body\":["+elements+L"]}",data,light).children;
+    };
+    const auto text=[&](const wstring& value,const wstring& data=L"",bool light=false) {
+        const auto read=body(L"{\"type\":\"TextBlock\",\"text\":\""+value+L"\"}",data,light);
+        assert(read.size()==1 && read[0].kind==Kind::Text);
+        return read[0].text;
+    };
+    // The template language.
+    const wstring data=L"{\"town\":\"Springfield\",\"now\":{\"degrees\":10.5},\"days\":[{\"name\":\"Mon\"},{\"name\":\"Tue\"}],\"none\":\"\",\"yes\":true}";
+    assert(text(L"Plain")==L"Plain" && text(L"In ${town}: ${now.degrees}°",data)==L"In Springfield: 10.5°");
+    assert(text(L"${days[1].name}${days[7].name}${missing.name}",data)==L"Tue" && text(L"**Win** + ${",data)==L"Win + ${");
+    assert(text(L"${if(yes && !none == false, 'a}', \\\"b\\\")}",data)==L"a}" && text(L"${none == '' ? 'empty' : town}",data)==L"empty");
+    assert(text(L"${if(now.degrees >= 10.5 || missing, if(now.degrees < 3, 1, 2), 3)}",data)==L"2");
+    assert(text(L"${$host.hostTheme}")==L"dark" && text(L"${$host.hostTheme}",{},true)==L"light" && text(L"${if($host.isHeaderSupported, 'header', 'none')}")==L"none");
+    assert(text(L"a${unknown(1)}b${1 +}c${('x'}")==L"abc"); // What cannot be understood gives nothing.
+    assert(text(L"${"+wstring(5000,L'!')+L"yes}",data).empty() && text(L"${"+wstring(5000,L'(')+L"}").empty());
+    // Dates are in the time zone and the format of the user.
+    SYSTEMTIME utc{2027,1,0,2,16,0,0,0},local{};
+    assert(SystemTimeToTzSpecificLocalTime(nullptr,&utc,&local));
+    wchar_t day[100]{},hour[100]{};
+    assert(GetDateFormatEx(LOCALE_NAME_USER_DEFAULT,DATE_SHORTDATE,&local,nullptr,day,100,nullptr) && GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,TIME_NOSECONDS,&local,nullptr,hour,100));
+    assert(text(L"{{DATE(2027-01-02T16:00:00Z)}} at {{TIME(2027-01-02T18:30:00+02:30)}}")==wstring(day)+L" at "+hour);
+    assert(text(L"{{DATE(soon)}} {{TIME(")==L"soon {{TIME(");
+    // Elements: some are left out, others are repeated for a list.
+    auto read=body(L"{\"type\":\"Container\",\"$data\":\"${days}\",\"$when\":\"${$index == 1}\",\"items\":[{\"type\":\"TextBlock\",\"text\":\"${name} ${$root.town}\"}]},"
+        L"{\"type\":\"Input.Text\",\"id\":\"field\"},{\"type\":\"TextBlock\",\"isVisible\":false,\"text\":\"x\"},"
+        L"{\"type\":\"RichTextBlock\",\"inlines\":[{\"type\":\"TextRun\",\"text\":\"One\",\"color\":\"Accent\"},\" two\"]}",data);
+    assert(read.size()==2 && read[0].children.size()==1 && read[0].children[0].text==L"Tue Springfield");
+    assert(read[1].text==L"One two" && read[1].tint==cards::Tint::Accent && read[1].wraps);
+    for (const wchar_t* broken:{L"",L"[]",L"{\"body\":"}) {
+        bool refused=false;
+        try {cards::read(broken,{},false);} catch (const winrt::hresult_error&) {refused=true;}
+        assert(refused);
+    }
+
+    // Places, in a card of 300 units with a margin of 14.
+    const auto place=[](cards::Card& card,float w,float h) {
+        Bitmap sheet(1,1,PixelFormat32bppPARGB);
+        Graphics g(&sheet);
+        cards::draw(g,card,RectF(0,0,w,h));
+        return card.shapes;
+    };
+    const auto at=[](const RectF& area,float x,float y,float w,float h) {
+        const auto close=[](float a,float b) {return std::abs(a-b)<.6f;};
+        return close(area.X,x) && close(area.Y,y) && close(area.Width,w) && close(area.Height,h);
+    };
+    const wstring picture=L"{\"type\":\"Image\",\"url\":\"https://example.com/a.png\",\"width\":\"60px\",\"height\":\"30px\"}";
+    cards::Card card;
+    card.body=cards::read(L"{\"body\":[{\"type\":\"ColumnSet\",\"columns\":["
+        L"{\"type\":\"Column\",\"width\":\"auto\",\"style\":\"emphasis\",\"items\":["+picture+L"]},"
+        L"{\"type\":\"Column\",\"width\":\"40px\",\"style\":\"emphasis\",\"spacing\":\"none\",\"items\":[]},"
+        L"{\"type\":\"Column\",\"width\":2,\"style\":\"emphasis\",\"minHeight\":\"50px\"},"
+        L"{\"type\":\"Column\",\"style\":\"emphasis\",\"verticalContentAlignment\":\"bottom\",\"items\":[{\"type\":\"Image\",\"url\":\"https://example.com/b.png\",\"width\":\"10px\",\"height\":\"10px\",\"horizontalAlignment\":\"right\"}]}]},"
+        L"{\"type\":\"Container\",\"style\":\"emphasis\",\"height\":\"stretch\",\"spacing\":\"large\",\"separator\":true,\"items\":[]}]}",{},false);
+    assert((cards::addresses(card.body)==std::set<wstring>{L"https://example.com/a.png",L"https://example.com/b.png"}));
+    card.height=146;
+    auto shapes=place(card,300,146);
+    // 272 units: 60 for the picture, 40, twice 8 between the others, then two shares and one.
+    assert(card.scale==1 && shapes.size()==8);
+    assert(at(shapes[0].area,14,14,60,50) && at(shapes[1].area,14,14,60,30) && at(shapes[2].area,74,14,40,50));
+    assert(at(shapes[3].area,122,14,104,50) && at(shapes[4].area,234,14,52,50) && at(shapes[5].area,276,54,10,10));
+    assert(shapes[6].line && at(shapes[6].area,14,74,272,1) && at(shapes[7].area,14,84,272,48));
+    // A wider tile gives the same scale and more room, a larger one a larger scale. The
+    // proportions of the widget are those of a tile of two places across.
+    place(card,380,124);
+    assert(std::abs(card.scale-124.f/146)<.001f && std::abs(card.shapes[6].area.Width-(380/card.scale-28))<.6f);
+    card.height=304;
+    place(card,252,252);
+    assert(std::abs(card.scale-252.f/304)<.001f);
+    // A picture that cannot be shown leaves no place. One that is on its way keeps it.
+    card.height=146;
+    card.room={};
+    card.pictures[L"https://example.com/a.png"]={};
+    shapes=place(card,300,146);
+    assert(at(shapes[1].area,14,14,0,0) && at(shapes[2].area,14,14,40,50));
+    // Too much for the height: the card shrinks, down to a limit.
+    cards::Card tall;
+    tall.height=146;
+    wstring lines;
+    for (int i=0;i<7;++i) lines+=wstring(i?L",":L"")+L"{\"type\":\"TextBlock\",\"spacing\":\"none\",\"text\":\"Line\"}";
+    tall.body.children=body(lines);
+    place(tall,300,146);
+    assert(tall.scale<1 && tall.scale>.9f && tall.shapes.back().area.GetBottom()<=146/tall.scale-14);
+    tall.body.children=body(lines+L","+lines+L","+lines);
+    tall.room={};
+    place(tall,300,146);
+    assert(tall.scale<=.7f && tall.scale>.6f);
+
+    // The tile. Its height gives the size of the widget, and one place across is not enough.
+    Appearance style;
+    style.labels=Always;
+    Tile tile;
+    tile.app={L"A",L"A",{}};
+    tile.title=L"Label";
+    tile.color=0;
+    tile.opacity=100;
+    assert(!widgetOf(style,tile,{2,2}));
+    tile.widget=L"Weather";
+    assert(!widgetOf(style,tile,{1,3}) && !cardOf(style,tile,{2,2}));
+    const auto asks=[&](Span size,int widget,bool light) {return widgetOf(style,tile,size)==widgets::Choice{L"Weather",widget,light};};
+    assert(asks({3,1},0,false) && asks({2,2},1,false));
+    tile.color=0xffffff;
+    assert(asks({2,3},2,true));
+    tile.opacity=20;
+    assert(asks({2,3},2,false)); // The menu behind it is dark.
+    auto folder=tile;
+    folder.children={tile,tile};
+    assert(!widgetOf(style,folder,{2,2}));
+    assert(TileTip::text(style,tile).empty() && TileTip::text(style,tile,{},true)==L"A");
+    // The card replaces the icon and the caption. Without it they show.
+    tile.color=0;
+    tile.opacity=100;
+    const auto icon=std::make_shared<Bitmap>(32,32,PixelFormat32bppPARGB),photo=std::make_shared<Bitmap>(60,30,PixelFormat32bppPARGB);
+    {Graphics g(icon.get());g.Clear(Color(0xffff0000));}
+    {Graphics g(photo.get());g.Clear(Color(0xff00ff00));}
+    cards::Card shown;
+    shown.height=146;
+    shown.body.children=body(picture+L",{\"type\":\"TextBlock\",\"text\":\"Words\"}");
+    shown.pictures[L"https://example.com/a.png"]=photo;
+    const auto count=[&](const cards::Card* content,TilePart part,auto test) {
+        Bitmap bitmap(300,146,PixelFormat32bppPARGB);
+        {
+            Graphics g(&bitmap);
+            drawTile(g,style,tile,icon,RectF(0,0,300,146),false,false,{2,1},part,{},content);
+        }
+        return points(bitmap,{0,0,300,146},test);
+    };
+    const auto red=[](const Color& pixel) {return pixel.GetRed()>200 && pixel.GetGreen()<40;};
+    const auto green=[](const Color& pixel) {return pixel.GetGreen()>200 && pixel.GetRed()<40;};
+    const auto white=[](const Color& pixel) {return pixel.GetRed()>160 && pixel.GetGreen()>160;};
+    assert(count(nullptr,TilePart::Whole,red)>1000 && count(nullptr,TilePart::Whole,white)>20 && count(nullptr,TilePart::Whole,green)==0);
+    assert(count(&shown,TilePart::Whole,red)==0 && std::abs(count(&shown,TilePart::Whole,green)-1800)<100 && count(&shown,TilePart::Whole,white)>20);
+    assert(count(&shown,TilePart::Ground,white)==0 && count(&shown,TilePart::Ground,green)>1000);
+    assert(count(&shown,TilePart::Caption,green)==0 && count(&shown,TilePart::Caption,white)>20);
+    std::cout << "PASS widgets: template language, dates, elements, places, scale, size asked for, card in place of the icon\n";
+}
+
 // A partial repaint has to erase the old floating tile and draw its new
 // position exactly as in a full frame, including at a fractional DPI scale.
 static void checkMotionPatch(float scale,bool group) {
@@ -2247,6 +2392,7 @@ int main(int argc,char**) {
     checkBlur();
     checkTileLabels();
     checkNotifications();
+    checkWidgets();
     checkFolderGrid();
     checkFolderGroups();
     checkFolderRows();

@@ -40,6 +40,7 @@ UINT insetEdit(HWND field,BOOL,NCCALCSIZE_PARAMS* bounds) {
     area.top+=editPadding(field,area.bottom-area.top);
     return 0;
 }
+constexpr UINT offersRead=WM_APP+1; // For the editor of a tile.
 constexpr UINT_PTR editFrameId=1;
 LRESULT CALLBACK editFrame(HWND field,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR) {
     if (msg==WM_NCDESTROY) RemoveWindowSubclass(field,editFrame,editFrameId);
@@ -138,7 +139,10 @@ IconFit fitIcon(int zoom,unsigned width,unsigned height,const Gdiplus::SizeF& ti
 // GDI+ prepares the letters again for each new font, which costs more than drawing them: the
 // captions share one.
 static std::unique_ptr<Font> captionFont;
-void releaseCaptionFont() {captionFont.reset();}
+void releaseCaptionFont() {
+    captionFont.reset();
+    cards::releaseFonts();
+}
 static const Font& tileFont() {
     if (!captionFont) captionFont=std::make_unique<Font>(L"Segoe UI",12.f,FontStyleRegular,UnitPixel);
     return *captionFont;
@@ -192,20 +196,29 @@ static float drawMessage(Graphics& g,const Notice& notice,float bottom,const Rec
     }
     return y+line*(1+lines);
 }
-void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed,Span size,TilePart part,const Notice& notice) {
-    const bool ground=part!=TilePart::Caption;
-    auto state=g.Save();
-    g.SetClip(r,CombineModeIntersect);
-    // A packaged app keeps the background it declares, unless the user chose a colour for the
-    // tile or asked for the general colour instead.
+// The background of a tile. A packaged app keeps the one it declares, unless the user chose a
+// colour for the tile or asked for the general colour instead.
+static Fill groundOf(const Appearance& a,const Tile& t) {
     unsigned plate=0;
-    const bool own=t.opacity<0 && !replacesPlate(a,t) && appPlate(t.app,plate);
-    auto c=rgb(own?plate:t.opacity<0?a.tileColor:t.color);
-    int alpha=own?100:t.opacity<0?a.opacity:t.opacity;
-    SolidBrush fill(Color((BYTE)(alpha*255/100),c.GetR(),c.GetG(),c.GetB()));
-    if (ground) g.FillRectangle(&fill,r);
-    if (ground && hot) {SolidBrush light(Color(22,255,255,255));g.FillRectangle(&light,r);}
-    unsigned text=(alpha>60 && c.GetR()*299+c.GetG()*587+c.GetB()*114>156000)?0x11151c:0xffffff;
+    if (t.opacity<0 && !replacesPlate(a,t) && appPlate(t.app,plate)) return {plate,100};
+    return t.opacity<0?Fill{a.tileColor,a.opacity}:Fill{t.color,t.opacity};
+}
+// Whether what is written on it has to be dark.
+static bool isLight(const Fill& ground) {
+    const auto c=rgb(ground.color);
+    return ground.opacity>60 && c.GetR()*299+c.GetG()*587+c.GetB()*114>156000;
+}
+std::optional<widgets::Choice> widgetOf(const Appearance& a,const Tile& t,Span size) {
+    if (t.widget.empty() || t.folder() || size.across<2) return {};
+    return widgets::Choice{t.widget,size.down-1,isLight(groundOf(a,t))};
+}
+std::shared_ptr<const cards::Card> cardOf(const Appearance& a,const Tile& t,Span size) {
+    const auto choice=widgetOf(a,t,size);
+    return choice?widgets::card(*choice):nullptr;
+}
+// The icon of a tile, with its caption and the last message.
+static void drawFace(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,const RectF& r,Span size,TilePart part,const Notice& notice,unsigned text) {
+    const bool ground=part!=TilePart::Caption;
     float w=r.Width,h=r.Height;
     const auto sw=image?image->GetWidth():0,sh=image?image->GetHeight():0;
     const auto fit=fitIcon(iconZoom(a,t),sw,sh,{w,h},size);
@@ -239,6 +252,18 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
         // One line of caption stands level with the middle of the icon.
         if (showsLabel(a,t)) tileCaption(g,t.title,r.Y,{r.X+side+8,end,w-side-8,cy+12-end},text,part);
     } else if (showsLabel(a,t)) tileCaption(g,t.title,cy+ih/2,r,text,part);
+}
+void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed,Span size,TilePart part,const Notice& notice,const cards::Card* card) {
+    const bool ground=part!=TilePart::Caption;
+    auto state=g.Save();
+    g.SetClip(r,CombineModeIntersect);
+    const auto back=groundOf(a,t);
+    auto c=rgb(back.color);
+    SolidBrush fill(Color((BYTE)(back.opacity*255/100),c.GetR(),c.GetG(),c.GetB()));
+    if (ground) g.FillRectangle(&fill,r);
+    if (ground && hot) {SolidBrush light(Color(22,255,255,255));g.FillRectangle(&light,r);}
+    if (card) cards::draw(g,*card,r,ground,part!=TilePart::Ground);
+    else drawFace(g,a,t,image,r,size,part,notice,isLight(back)?0x11151c:0xffffff);
     if (ground && notice.count>0) drawBadge(g,notice,r);
     if (ground && dimmed) { SolidBrush veil(Color(100,0,0,0)); g.FillRectangle(&veil,r); }
     g.Restore(state);
@@ -914,6 +939,7 @@ struct Editor {
     // For a shortcut whose icon was replaced outside this program: its target and that icon.
     wstring original{},replacement{};
     bool plated=false; // The application declares a background of its own.
+    vector<wstring> widgetIds{}; // Of the lines of the list.
 
     // The places the preview shows the tile on.
     Span shown() const {return spanOf(copy,largestSpan);}
@@ -986,6 +1012,22 @@ struct Editor {
     void showAccess(HWND h) const {
         tis::showAccess(h,notificationMode(style,copy),tr(L"Notifications"),tr(L"Notifications: <a>blocked by Windows</a>"));
     }
+    // Nothing shows where Windows has no widget to offer. A widget that is gone stays chosen.
+    void loadWidgets(HWND h) {
+        const HWND list=GetDlgItem(h,WIDGET_CTL);
+        const auto offers=widgets::offers();
+        ComboBox_ResetContent(list);
+        widgetIds.clear();
+        const auto add=[&](PCWSTR name,const wstring& id) {
+            const int index=ComboBox_AddString(list,name);
+            widgetIds.push_back(id);
+            if (id==copy.widget) ComboBox_SetCurSel(list,index);
+        };
+        add(tr(L"None"),{});
+        for (const auto& offer:offers) add(offer.name.c_str(),offer.id);
+        if (ComboBox_GetCurSel(list)<0) add(tr(L"Unavailable widget"),copy.widget);
+        if (widgetIds.size()>1) for (int id:{WIDGET_NOTE,WIDGET_CTL}) ShowWindow(GetDlgItem(h,id),SW_SHOWNA);
+    }
 
     void showImageName(HWND h) const {
         const auto name=defaultIcon()?wstring():fs::path(copy.image.empty()?replacement:copy.image).filename().wstring();
@@ -1000,7 +1042,10 @@ struct Editor {
     void load(HWND h) {
         modes(h,copy.labels,true);
         notificationModes(h,copy.notifications,true);
-        if (!copy.folder()) showAccess(h);
+        if (!copy.folder()) {
+            showAccess(h);
+            loadWidgets(h);
+        }
         if (copy.opacity<0) copy.color=style.tileColor;
         loadTransparency(h);
         if (copy.scale) copy.scale=std::clamp(copy.scale,20,zoomLimit(copy));
@@ -1076,7 +1121,10 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         if (e->copy.folder()) {
             SetWindowTextW(h,tr(L"Customize folder"));
             Editor::showControls(h,Editor::folderControls,41);
-        } else Editor::showControls(h,Editor::tileControls,32);
+        } else {
+            Editor::showControls(h,Editor::tileControls,32);
+            widgets::list(h,offersRead);
+        }
         e->load(h);
         SetWindowLongPtrW(h,DWLP_USER,lp);
         e->refreshControls(h);
@@ -1103,6 +1151,10 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         return TRUE;
     }
     if (m==WM_NOTIFY && lp && followsAccess(h,lp)) return TRUE;
+    if (m==offersRead) {
+        e->loadWidgets(h);
+        return TRUE;
+    }
     if (m==WM_ACTIVATE) {
         if (LOWORD(wp)!=WA_INACTIVE && !t.folder()) e->showAccess(h);
         return FALSE;
@@ -1138,7 +1190,7 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         float sx=(float)d->rcItem.right,sy=(float)d->rcItem.bottom;
         float scale=std::min(sx,sy)/150.f;
         g.ScaleTransform(scale,scale);
-        drawTile(g,e->style,t,e->pic,e->shape(sx/scale,sy/scale),false,false,e->shown());
+        drawTile(g,e->style,t,e->pic,e->shape(sx/scale,sy/scale),false,false,e->shown(),TilePart::Whole,{},cardOf(e->style,t,e->shown()).get());
         return TRUE;
     }
     if (m==WM_HSCROLL && lp) {
@@ -1181,6 +1233,16 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             t.notifications=selectedMode(h,NOTIFICATIONS_CTL);
             askAccess(t.notifications);
             e->showAccess(h);
+            break;
+        case WIDGET_CTL:
+            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
+            t.widget=e->widgetIds.at(static_cast<size_t>(ComboBox_GetCurSel(GetDlgItem(h,WIDGET_CTL))));
+            if (!t.widget.empty() && t.width<2) {
+                // Too narrow for a widget.
+                resize(t,{2,std::max(t.height,2)},singleZoom(t));
+                e->loadSize(h);
+                e->fitZoom(h);
+            }
             break;
         case HEX_COLOR: case COLORPICK: case EYEDROPPER: {
             const auto result=e->color.command(h,wp,t.color);

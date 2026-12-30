@@ -186,8 +186,8 @@ struct TileTip {
 
     // The name when the tile does not show it, or else its notifications: how many, then the last
     // ones, whatever the size of the tile.
-    static wstring text(const Appearance& style,const Tile& tile,const Notice& notice={}) {
-        if (!notice.count && showsLabel(style,tile)) return {};
+    static wstring text(const Appearance& style,const Tile& tile,const Notice& notice={},bool widget=false) {
+        if (!notice.count && !widget && showsLabel(style,tile)) return {};
         wstring lines=tile.folder()?tile.title:tile.app.name;
         if (!notice.count) return lines;
         if (!lines.empty()) lines+=L", ";
@@ -214,7 +214,7 @@ struct TileTip {
         if (hit.kind!=TileHit) return;
         if (name.empty()) {
             const auto notice=noticeOf(tileOf(hit));
-            auto caption=text(currentStyle(),tileOf(hit),notice);
+            auto caption=text(currentStyle(),tileOf(hit),notice,cardOf(currentStyle(),tileOf(hit),spanOf(tileOf(hit),largestSpan))!=nullptr);
             if (caption.empty()) return;
             if (!window) {
                 window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE,TOOLTIPS_CLASSW,nullptr,
@@ -305,7 +305,7 @@ void followWallpaper() {
 // The settings of the desktop are in the registry whoever changes them: Windows is asked to say
 // when they change. It says so once: the main thread, which lasts as long as the program, asks
 // again each time. Nothing is looked at in between.
-constexpr UINT desktopChanged=WM_APP+26,updateChanged=WM_APP+27,updateNotice=WM_APP+28,notificationsRead=WM_APP+29;
+constexpr UINT desktopChanged=WM_APP+26,updateChanged=WM_APP+27,updateNotice=WM_APP+28,notificationsRead=WM_APP+29,widgetsRead=WM_APP+30;
 HKEY desktopKey=nullptr;
 HANDLE desktopEvent=nullptr,desktopWait=nullptr;
 void CALLBACK desktopSignal(void*,BOOLEAN) {PostMessageW(hwnd,desktopChanged,0,0);}
@@ -873,7 +873,8 @@ std::optional<TilePreview> tilePreview;
 // "size" gives the places the rectangle spans.
 void paintTile(Graphics& g,const Tile& t,RectF r,bool hot,Span size={}) {
     if (tilePreview && tilePreview->tile.app.id==t.app.id) {
-        drawTile(g,currentStyle(),tilePreview->tile,tilePreview->image,r,hot,false,size,TilePart::Whole,noticeOf(tilePreview->tile));
+        drawTile(g,currentStyle(),tilePreview->tile,tilePreview->image,r,hot,false,size,TilePart::Whole,noticeOf(tilePreview->tile),
+                 cardOf(currentStyle(),tilePreview->tile,size).get());
         return;
     }
     auto render=[&t,size](Graphics& canvas,RectF rect,bool highlight,TilePart part=TilePart::Whole) {
@@ -881,7 +882,7 @@ void paintTile(Graphics& g,const Tile& t,RectF r,bool hot,Span size={}) {
         auto image=it==images.end()?Picture{}:it->second;
         // Without an image, or if its file has become unreadable.
         if (showsContents(t) || (t.folder() && it!=images.end() && !image)) image=folderContents(t);
-        drawTile(canvas,currentStyle(),t,image,rect,highlight,false,size,part,noticeOf(t));
+        drawTile(canvas,currentStyle(),t,image,rect,highlight,false,size,part,noticeOf(t),cardOf(currentStyle(),t,size).get());
     };
     if (!gesture) {render(g,r,hot);return;}
     // Render once per moving/overlapping tile. Keep alpha so a translucent
@@ -1896,18 +1897,37 @@ bool dismissStart() {
     escape[1].ki.dwFlags=KEYEVENTF_KEYUP;
     return GetForegroundWindow()==window && SendInput(2,escape,sizeof(INPUT))==2;
 }
+// Every tile, those of the folders and the one being edited, with the most places that it can span.
+template<class Look> void eachTile(Look look) {
+    for (const auto& group:layout.groups) for (const auto& tile:group.tiles) {
+        look(tile,spanOf(tile,currentStyle().columns));
+        for (const auto& child:tile.children) look(child,spanOf(child,largestSpan));
+    }
+    if (tilePreview) look(tilePreview->tile,spanOf(tilePreview->tile,largestSpan));
+}
 // What the tiles show of the notifications, at the most.
 int wantedNotifications() {
     int wanted=NoNotifications;
-    const auto look=[&](const Tile& tile) {
+    eachTile([&](const Tile& tile,const Span&) {
         if (!tile.folder()) wanted=std::max(wanted,notificationMode(currentStyle(),tile));
-    };
-    for (const auto& group:layout.groups) for (const auto& tile:group.tiles) {
-        look(tile);
-        for (const auto& child:tile.children) look(child);
-    }
-    if (tilePreview) look(tilePreview->tile);
+    });
     return wanted;
+}
+// What the tiles show has changed, not their places.
+void repaintTiles() {
+    if (gesture) {gesture->sprites.clear();gesture->hoveredTile.reset();}
+    if (folderOpen()) folderView->frame.reset();
+    forgetFrame();
+    redraw();
+}
+// The widgets of the tiles, which Windows only follows while the menu is open.
+void readWidgets() {
+    if (!fade.open) return;
+    std::set<widgets::Choice> choices;
+    eachTile([&](const Tile& tile,const Span& size) {
+        if (auto choice=widgetOf(currentStyle(),tile,size)) choices.insert(std::move(*choice));
+    });
+    widgets::show(choices);
 }
 // Gives each application the notifications that are its own.
 void sortNotifications() {
@@ -1935,10 +1955,7 @@ void sortNotifications() {
     });
     if (sorted==messages) return;
     messages=std::move(sorted);
-    if (gesture) {gesture->sprites.clear();gesture->hoveredTile.reset();}
-    if (folderOpen()) folderView->frame.reset();
-    forgetFrame();
-    redraw();
+    repaintTiles();
 }
 // When no tile shows any, nothing is read and nothing is kept.
 void readNotifications(vector<std::uint32_t> removed={}) {
@@ -1980,6 +1997,7 @@ void showMenu(bool request=true,WPARAM release=0,bool nativeStart=false) {
     trace(L"paint\t"+to_wstring(millis(before))+L"\t"+to_wstring(tileCount()));
     if (request) requestSync();
     readNotifications();
+    readWidgets();
     if (!lab && layout.style.updates) update::checkWhenDue();
 }
 void hideMenu() {
@@ -1988,6 +2006,7 @@ void hideMenu() {
     interruptGesture();
     endLift(false);
     transition(false);
+    widgets::rest();
 }
 void run(App app) {
     hideMenu();
@@ -2057,6 +2076,7 @@ void previewStyle(const Appearance& next) {
     draftStyle=next;
     if (trimChanged) icons();
     if (noticed) readNotifications();
+    readWidgets();
     if (folders && settings) {
         // Prefer a folder that follows the general setting.
         const Tile* sample=nullptr;
@@ -2163,6 +2183,7 @@ void finishSettings(bool commit) {
             redraw();
         } else previewStyle(layout.style);
         draftStyle.reset();
+        readWidgets();
     }
     closeSample();
     if (!customStart) PostMessageW(hwnd,WM_CLOSE,0,0);
@@ -2221,6 +2242,7 @@ void previewTile(const Tile& tile,const Picture& image) {
         shown->height=tile.height;
         arrangeHits();
     }
+    if (!tile.widget.empty() || (before && !before->widget.empty())) readWidgets();
     if (recolored) openSample(tile.app.id);
     refreshFolder();
     forgetFrame();
@@ -2256,6 +2278,7 @@ void action(Hit hit,int id) {
                 if (!contents || tilePreview->image!=contents) images[key(tile)]=tilePreview->image;
             }
             tilePreview.reset();
+            readWidgets();
             closeSample();
             forgetFrame();
         } else if (tile.folder()) {
@@ -2718,6 +2741,12 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
             sortNotifications();
         }
         return 0;
+    case widgetsRead:
+        widgets::take();
+        repaintTiles();
+        // The editor of a tile shows it too.
+        if (tilePreview) RedrawWindow(GetLastActivePopup(hwnd),nullptr,nullptr,static_cast<UINT>(RDW_INVALIDATE)|static_cast<UINT>(RDW_ALLCHILDREN));
+        return 0;
     case queryEmptied:
         if (finder && !GetWindowTextLengthW(finder->field)) endSearch();
         return 0;
@@ -3095,6 +3124,7 @@ int application(HINSTANCE instance, PCWSTR args) {
     watchDesktop();
     if (!lab) update::watch(hwnd,updateChanged);
     notifications::watch(hwnd,notificationsRead);
+    widgets::watch(hwnd,widgetsRead);
     if (packaged && !lab) adoptLogin();
     if (hidden || lab || startsAtLogin()) enableStart();
     if (lab && !hidden) showMenu(false);
@@ -3116,6 +3146,7 @@ int application(HINSTANCE instance, PCWSTR args) {
     SetEvent(cancel);
     update::stop();
     notifications::stop();
+    widgets::stop();
     unwatchDesktop();
     stopListening();
     for (auto& entry : activations) entry.second.worker.join();

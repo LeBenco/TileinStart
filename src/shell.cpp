@@ -916,6 +916,24 @@ bool replacedIcon(const App& app,wstring& target) {
     target=expanded(path.data());
     return index!=0 || !same(expanded(icon.data()),target);
 }
+// A copy whose longest side has this many points at the most.
+static Picture reduced(Gdiplus::Bitmap& source,double longest) {
+    using namespace Gdiplus;
+    if (source.GetLastStatus()!=Ok || !source.GetWidth() || !source.GetHeight()) return {};
+    double ratio=std::min(1.0,longest/std::max(source.GetWidth(),source.GetHeight()));
+    int w=std::max(1,(int)(source.GetWidth()*ratio)),h=std::max(1,(int)(source.GetHeight()*ratio));
+    auto result=std::make_shared<Bitmap>(w,h,PixelFormat32bppPARGB);
+    Graphics g(result.get());
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    return g.DrawImage(&source,0,0,w,h)==Ok?result:Picture{};
+}
+Picture picture(const std::string& file) {
+    ComPtr<IStream> stream;
+    stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(file.data()),static_cast<UINT>(file.size())));
+    if (!stream) return {};
+    Gdiplus::Bitmap source(stream.Get());
+    return reduced(source,720);
+}
 Picture picture(const Tile& t,bool trim) {
     using namespace Gdiplus;
     if (t.image.empty() && (isSetting(t.app) || isCommand(t.app))) {
@@ -934,14 +952,7 @@ Picture picture(const Tile& t,bool trim) {
     }
     if (!t.image.empty()) {
         Bitmap source(t.image.c_str());
-        if (source.GetLastStatus()==Ok && source.GetWidth() && source.GetHeight()) {
-            double ratio=std::min(1.0,(t.app.id.empty()?1600.:720.)/std::max(source.GetWidth(),source.GetHeight()));
-            int w=std::max(1,(int)(source.GetWidth()*ratio)),h=std::max(1,(int)(source.GetHeight()*ratio));
-            auto result=std::make_shared<Bitmap>(w,h,PixelFormat32bppPARGB);
-            Graphics g(result.get());
-            g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-            if (g.DrawImage(&source,0,0,w,h)==Ok) return trim?trimPadding(result):result;
-        }
+        if (auto result=reduced(source,t.app.id.empty()?1600:720)) return trim?trimPadding(result):result;
     }
     if (t.app.id.empty() || t.folder()) return {};
     if (t.image.empty() && t.app.link.empty()) {
