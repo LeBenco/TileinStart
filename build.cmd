@@ -38,4 +38,8 @@ rem Driver of the interface tests: built only. It runs in a test virtual machine
 for %%A in (%*) do if /i "%%~A"=="ui" (
   cl %CFLAGS% tests\ui\ui_tests.cpp build\model.obj build\language.obj /Fe:build\ui_tests.exe /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup /MANIFEST:EMBED %LIBS% || exit /b 12
 )
+rem The test of the widgets of this version of Windows: built only. It runs in the package, on a machine that can be thrown away, through tests\widgets\Run-WidgetTests.ps1.
+for %%A in (%*) do if /i "%%~A"=="widgets" (
+  cl %CFLAGS% tests\widgets\widget_tests.cpp build\view.obj build\shell.obj build\model.obj build\language.obj build\start.obj build\sidebar_menu.obj build\settings.obj build\command.obj build\crash.obj build\diagnostic.obj build\icon_core.obj build\icons.obj build\native-file-selector.obj build\picker.obj build\update.obj build\download.obj build\notifications.obj build\card.obj build\signin.obj /Fe:build\widget_tests.exe /link /SUBSYSTEM:CONSOLE /MANIFEST:EMBED %LIBS% || exit /b 14
+)
 echo OK - out\TileinStart.exe

@@ -1,0 +1,90 @@
+name: Check the widgets on Windows 11
+run-name: Widgets - ${{ inputs.ref || github.ref_name }}
+
+# Microsoft does not document how a program other than Windows shows widgets, and can change it
+# with any update. GitHub rebuilds its Windows 11 image about every week, with the updates of
+# Windows and of its widget service: this checks the application against each of them.
+on:
+  schedule:
+    - cron: '23 5 * * 3'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit SHA to build and check'
+        required: true
+        default: main
+        type: string
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'src/widgets.*'
+      - 'src/card.*'
+      - 'packaging/AppxManifest.xml'
+      - 'tests/widgets/**'
+      - '.github/workflows/widgets.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  # Built where the releases are: the Windows 11 image has other versions of the tools.
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Check out the revision to check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      # Windows only gives its widget service to a package. packaging\pack.cmd creates a
+      # certificate for this one, which no other machine trusts.
+      - name: Build the package and the test
+        shell: cmd
+        run: |
+          call build.cmd widgets || exit /b 1
+          call packaging\pack.cmd || exit /b 1
+
+      - name: Hand them to the Windows 11 machine
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: widget-test
+          path: |
+            out/TileinStart_*.msix
+            out/TileinStart-devcert.cer
+            build/widget_tests.exe
+            tests/widgets/Run-WidgetTests.ps1
+          if-no-files-found: error
+          retention-days: 1
+
+  # GitHub only has Windows 11 on ARM. The application runs there as on any ARM computer, through
+  # the x64 emulation of Windows.
+  check:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - name: Get the package and the test
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: widget-test
+
+      - name: Check the widgets of this version of Windows
+        shell: powershell
+        run: |
+          $package = (Get-Item -Path 'out\TileinStart_*.msix').FullName
+          .\tests\widgets\Run-WidgetTests.ps1 -Package $package -Report report.txt
+          $result = $LASTEXITCODE
+          if ($result -eq 1) { '::error title=Widgets broken::The widgets no longer work with this version of Windows 11.' }
+          if ($result -eq 2) { '::error title=Widgets not tested::Nothing could be checked on this image of Windows 11: see the report.' }
+          exit $result
+
+      - name: Show the report
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath report.txt) {
+            '```', (Get-Content -LiteralPath report.txt), '```' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          }

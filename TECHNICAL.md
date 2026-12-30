@@ -49,6 +49,7 @@ Run these commands from the repository root in Command Prompt.
 | `build.cmd` | Builds the standalone `out\TileinStart.exe`. Running it opens settings. No certificate is required. |
 | `build.cmd test` | Rebuilds the app and runs model and off-screen rendering tests. Keep Windows animations enabled. |
 | `build.cmd ui` | Builds the app and the UI test driver. Run the tests separately in a VM. |
+| `build.cmd widgets` | Builds the app and the test of the Windows 11 widgets. Run the test separately, from the package. |
 | `packaging\pack.cmd` | Packages the existing executable, signs the MSIX and builds the installer. Run after building the app. |
 
 ### Widget interface
@@ -58,6 +59,14 @@ Run these commands from the repository root in Command Prompt.
 `build.cmd` compiles the description with `midlrt` into `build\widgets`: a C++ header, and the `Microsoft.Windows.Widgets.winmd` file that `pack.cmd` adds to the package. The manifest declares its interfaces so that Windows can carry calls to the widget service. The service refuses programs without a package, so the standalone executable never contacts it. The app draws the cards itself in [card.cpp](src/card.cpp).
 
 The service also lists widgets that the Windows board draws on its own, from the provider `PeregrineWidgets`. It refuses them to other programs, so the menu leaves them out.
+
+### Widget test
+
+An update of Windows or of its widget service can change this interface. The [widgets.yml](.github/workflows/widgets.yml) workflow checks it every week on GitHub's Windows 11 image, and whenever the widget code changes. GitHub rebuilds that image about once a week with the latest updates.
+
+[widget_tests.cpp](tests/widgets/widget_tests.cpp) uses the app's own widget code with the widgets installed on the machine. It lists them, reads and draws their cards, resizes them, finds them again as a new start would, waits for an update and gives them back to Windows. [Run-WidgetTests.ps1](tests/widgets/Run-WidgetTests.ps1) installs the package, runs the test with its identity, then removes everything. Its report gives the versions of Windows and of the widget service. The run fails with **Widgets broken** when the widgets no longer work, or **Widgets not tested** when the image offers no way to check them.
+
+The image is Windows 11 on ARM, so the app runs under x64 emulation. The test does not open the menu or cover preview builds of Windows. To run it on a test machine, use `build.cmd widgets`, then `packaging\pack.cmd`, and start the script as an administrator.
 
 ### Signing a local build
 
