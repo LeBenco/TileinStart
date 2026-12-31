@@ -2293,6 +2293,7 @@ void menuAnimation() {
     auto layout=fixture();
     layout.style.wallpaper=false; // A plain colour: the colour of every empty point of the menu is known.
     layout.style.tint=colour;
+    layout.style.across=Across::Left; // Windows 11 moves the Start button, and the menu with it, when an application starts or ends.
     Menu menu(&layout);
     menu.show();
     RECT work{};
