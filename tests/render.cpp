@@ -2192,8 +2192,17 @@ static void checkPlayers() {
     assert(told().empty());
     point();
     assert(told()==L"A\nLast – Artist");
-    // Nothing is kept once the settings do not want it.
-    layout.style.playing=false;
+    // A tile has a choice of its own. Nothing is kept once no tile wants it.
+    const auto shows=[&](bool general,int own) {
+        layout.style.playing=general;
+        tiles[0].playing=own;
+        return noticeOf(tiles[0]).track!=nullptr;
+    };
+    assert(!shows(true,0) && wantsPlayers() && !shows(false,UseGlobal) && !wantsPlayers());
+    assert(shows(false,1) && wantsPlayers());
+    readPlayers();
+    assert(!heard.empty() && told()==L"A\nLast – Artist");
+    tiles[0].playing=UseGlobal;
     readPlayers();
     assert(heard.empty() && tracks.empty() && told().empty());
     hover={};
@@ -2212,6 +2221,7 @@ static void checkPlayers() {
     assert(place(false,true,{2,1},Button::Toggle).IsEmptyArea() && place(true,false,{2,1},Button::Next).IsEmptyArea() && place(true,true,{2,1},Button::None).IsEmptyArea());
     const auto toggle=place(true,true,{2,1},Button::Toggle),next=place(true,true,{2,1},Button::Next);
     // The mouse finds them, on a tile of the menu and on one of an open folder.
+    layout.style.playing=true;
     layout.groups.push_back({L"Group",{blackTile(L"A"),blackTile(L"B")}});
     layout.groups[0].tiles[0].width=2;
     layout.groups[0].tiles[1].children={blackTile(L"C"),blackTile(L"A")};
@@ -2248,7 +2258,7 @@ static void checkPlayers() {
     assert(count({2,1},paused,middle,isRed)==32*32 && count({2,1},paused,words,isWhite)==count({2,1},first,words,isWhite));
     // Two places by two: the cover fills the tile, the words are over its bottom.
     assert(count({2,2},first,{40,40,212,160},blue)==212*160 && count({2,2},first,{0,208,180,44},isWhite)>60);
-    std::cout << "PASS players: owner of each, folders, setting, tooltip, cover, words and buttons on the tile\n";
+    std::cout << "PASS players: owner of each, folders, general and own settings, tooltip, cover, words and buttons on the tile\n";
 }
 
 // The card of a widget: what its template and its data say, where its elements stand, then the

@@ -67,6 +67,7 @@ struct Tile {
     int labels=UseGlobal, opacity=-1, trim=UseGlobal; // trim: -1 follow global, 0 off, 1 on.
     int replacePlate=UseGlobal; // Same three values. Only matters while the tile follows the general colour.
     int notifications=UseGlobal; // A folder adds up those of its tiles: it has no choice of its own.
+    int playing=UseGlobal; // Same three values as trim. A folder does not show what its tiles play.
     // While this tile is an open folder. A negative opacity follows the general setting.
     unsigned folderColor=0x100f12;
     int folderOpacity=-1;

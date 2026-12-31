@@ -49,7 +49,9 @@ BEGIN
  LTEXT "Show label", -1,174,193,136,11
  COMBOBOX VISIBILITY,174,206,136,94,CBS_DROPDOWNLIST | WS_TABSTOP
  // The editor shows one of the two parts below and moves the buttons down.
- // For the tile of an application. The note is the caption of the list.
+ // For the tile of an application. The note is the caption of the list. The label text, above
+ // the box, may grow down to it.
+ CONTROL "Show what is playing",PLAYING_TILE,"BUTTON",BS_AUTO3STATE | WS_TABSTOP | NOT WS_VISIBLE,10,239,150,10
  CONTROL "",NOTIFICATIONS_NOTE,"SysLink",NOT WS_VISIBLE,174,224,136,11
  COMBOBOX NOTIFICATIONS_CTL,174,237,136,94,CBS_DROPDOWNLIST | WS_TABSTOP | NOT WS_VISIBLE
  // For a folder.

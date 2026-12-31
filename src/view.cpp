@@ -1054,13 +1054,13 @@ struct Editor {
         const int delta=(rows-titleRows)*unit.bottom;
         titleRows=rows;
         grow(title,delta);
-        if (!copy.folder()) return; // The list of the notifications, on the right, leaves room under it.
+        if (!copy.folder()) return; // The two settings of an application stand below or beside the field.
         for (int id:folderControls) lower(GetDlgItem(h,id),delta);
         lowerButtons(h,delta);
     }
     static constexpr int folderControls[]={FOLDER_LINE,FOLDER_LABEL,FOLDER_HEX,FOLDER_CTL,FOLDER_PICKER,
         DEFAULT_FOLDER,FOLDER_ALPHA_LABEL,FOLDER_ALPHA_TEXT,FOLDER_ALPHA};
-    static constexpr int tileControls[]={NOTIFICATIONS_NOTE,NOTIFICATIONS_CTL};
+    static constexpr int tileControls[]={NOTIFICATIONS_NOTE,NOTIFICATIONS_CTL,PLAYING_TILE};
     static void grow(HWND window,int delta) {
         RECT r{};
         GetWindowRect(window,&r);
@@ -1140,6 +1140,7 @@ struct Editor {
         EnableWindow(GetDlgItem(h,DEFAULT_ZOOM),copy.scale!=0);
         CheckDlgButton(h,TRIM_TILE,copy.trim==UseGlobal?BST_INDETERMINATE:copy.trim?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(h,PLATE_TILE,copy.replacePlate==UseGlobal?BST_INDETERMINATE:copy.replacePlate?BST_CHECKED:BST_UNCHECKED);
+        CheckDlgButton(h,PLAYING_TILE,copy.playing==UseGlobal?BST_INDETERMINATE:copy.playing?BST_CHECKED:BST_UNCHECKED);
         EnableWindow(GetDlgItem(h,PLATE_TILE),plated);
         EnableWindow(GetDlgItem(h,RESETICON),!defaultIcon());
         EnableWindow(GetDlgItem(h,IDOK),color.valid && panel.valid);
@@ -1333,6 +1334,11 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         case PLATE_TILE: {
             const auto st=IsDlgButtonChecked(h,PLATE_TILE);
             t.replacePlate=st==BST_CHECKED?1:st==BST_INDETERMINATE?int{UseGlobal}:0;
+            break;
+        }
+        case PLAYING_TILE: {
+            const auto st=IsDlgButtonChecked(h,PLAYING_TILE);
+            t.playing=st==BST_CHECKED?1:st==BST_INDETERMINATE?int{UseGlobal}:0;
             break;
         }
         case PREVIEW: case IMAGEPATH: case RESETICON: {

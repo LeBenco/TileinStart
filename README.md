@@ -30,7 +30,7 @@ Tile in Start imports your Windows pins on first use, including groups and folde
 
 Placement is more flexible than in Windows 10. Drag a group by its heading to move it sideways one tile at a time. You can leave gaps between groups and within a group. To create a group, drag a tile into open space until **New group** appears.
 
-**Individual tile settings override the menu defaults.** For example, you can hide labels across the menu and show them only on selected tiles.
+**Individual tile settings override the menu defaults.** For example, you can hide labels across the menu and show them only on selected tiles. The same goes for notifications and for what is playing. Right-click a tile and choose **Customize…**. A box that is neither checked nor empty follows the menu.
 
 ### Picture of a tile
 

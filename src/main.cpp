@@ -173,7 +173,7 @@ Notice noticeOf(const Tile& tile) {
     // A folder adds up what its tiles show.
     for (const auto& child:tile.children) notice.count+=noticeOf(child).count;
     if (tile.folder()) return notice;
-    if (const auto track=tracks.find(tile.app.id);track!=tracks.end()) notice.track=track->second;
+    if (const auto track=tracks.find(tile.app.id);track!=tracks.end() && showsPlaying(currentStyle(),tile)) notice.track=track->second;
     const int mode=notificationMode(currentStyle(),tile);
     if (mode==NoNotifications) return notice;
     const auto found=messages.find(tile.app.id);
@@ -1949,6 +1949,14 @@ int wantedNotifications() {
     });
     return wanted;
 }
+// Whether a tile shows what its player plays.
+bool wantsPlayers() {
+    bool wanted=false;
+    eachTile([&](const Tile& tile,const Span&) {
+        wanted=wanted || (!tile.folder() && !tile.widget() && showsPlaying(currentStyle(),tile));
+    });
+    return wanted;
+}
 // What the tiles show has changed, not their places.
 void repaintTiles() {
     if (gesture) {gesture->sprites.clear();gesture->hoveredTile.reset();}
@@ -2016,10 +2024,10 @@ void sortPlayers() {
     tracks=std::move(sorted);
     repaintTiles();
 }
-// The players are followed while the menu is open. When the tiles do not show them, nothing is
-// asked and nothing is kept.
+// The players are followed while the menu is open. When no tile shows them, nothing is asked and
+// nothing is kept.
 void readPlayers() {
-    if (!currentStyle().playing) {
+    if (!wantsPlayers()) {
         players::rest(true);
         heard.clear();
         sortPlayers();
@@ -2324,6 +2332,7 @@ void previewTile(const Tile& tile,const Picture& image) {
         shown->height=tile.height;
         arrangeHits();
     }
+    readPlayers();
     if (tile.widget()) readWidgets();
     if (recolored) openSample(tile.app.id);
     refreshFolder();
@@ -2379,6 +2388,7 @@ void action(Hit hit,int id) {
         save();
         icons();
     }
+    readPlayers();
     readWidgets();
     busy=false;
     apply();
@@ -2867,7 +2877,7 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         }
         return 0;
     case playersRead:
-        if (currentStyle().playing) heard=players::take();
+        if (wantsPlayers()) heard=players::take();
         sortPlayers();
         return 0;
     case widgetsRead:

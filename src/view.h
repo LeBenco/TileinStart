@@ -46,6 +46,10 @@ inline bool replacesPlate(const Appearance& style,const Tile& tile) {
 inline int notificationMode(const Appearance& style,const Tile& tile) {
     return tile.notifications==UseGlobal?style.notifications:tile.notifications;
 }
+// Whether the tile of a player shows what it plays.
+inline bool showsPlaying(const Appearance& style,const Tile& tile) {
+    return tile.playing==UseGlobal?style.playing:tile.playing!=0;
+}
 // What a tile shows of its application: its notifications, and what it plays.
 struct Notice {
     int count=0;

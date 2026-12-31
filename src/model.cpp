@@ -354,6 +354,7 @@ static JsonObject tileJson(const Tile& t) {
     num(o,L"labels",t.labels); num(o,L"color",t.color); num(o,L"opacity",t.opacity); num(o,L"trim",t.trim);
     if (t.replacePlate!=UseGlobal) num(o,L"replacePlate",t.replacePlate);
     if (t.notifications!=UseGlobal) num(o,L"notifications",t.notifications);
+    if (t.playing!=UseGlobal) num(o,L"playing",t.playing);
     num(o,L"scale",t.scale); num(o,L"x",t.x); num(o,L"y",t.y);
     if (t.width!=1) num(o,L"width",t.width);
     if (t.height!=1) num(o,L"height",t.height);
@@ -390,6 +391,7 @@ static Tile readTile(const JsonObject& o) {
     t.trim=o.HasKey(L"trim")?number(L"trim",-1,1):UseGlobal;
     t.replacePlate=o.HasKey(L"replacePlate")?number(L"replacePlate",-1,1):UseGlobal;
     if (o.HasKey(L"notifications")) t.notifications=number(L"notifications",UseGlobal,ReadNotifications);
+    if (o.HasKey(L"playing")) t.playing=number(L"playing",-1,1);
     if (o.HasKey(L"imageIndex")) t.imageIndex=number(L"imageIndex",-65535,65535);
     t.color=number(L"color",0,0xffffff);
     t.newRow=o.GetNamedBoolean(L"newRow",false);

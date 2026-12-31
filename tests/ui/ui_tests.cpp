@@ -658,6 +658,16 @@ void tick(HWND settings,int box,bool wanted) {
     input::click(middle(control));
     until([&] {return (SendMessageW(control,BM_GETCHECK,0,0)==BST_CHECKED)==wanted;},L"a click changes the box",8000);
 }
+// Clicks on a box of three states, until it shows the wanted one.
+void turnTo(HWND box,LRESULT wanted) {
+    expect(box && IsWindowVisible(box),L"the box is not shown");
+    for (int clicks=0;SendMessageW(box,BM_GETCHECK,0,0)!=wanted;++clicks) {
+        expect(clicks<3,L"three clicks never give the box the wanted state");
+        const auto before=SendMessageW(box,BM_GETCHECK,0,0);
+        input::click(middle(box));
+        until([&] {return SendMessageW(box,BM_GETCHECK,0,0)!=before;},L"a click changes the box",8000);
+    }
+}
 // The text of a window of the menu. Asked from the window itself: Windows does not give the
 // text of a field of another program otherwise.
 wstring textOf(HWND window) {
@@ -1325,13 +1335,7 @@ void tileEditor() {
     replaceText(GetDlgItem(editor,HEX_COLOR),L"#E01020");
     expect(slide(GetDlgItem(editor,ALPHA_CTL),VK_HOME)==0,L"the transparency does not start at zero");
     const int zoom=slide(GetDlgItem(editor,ZOOM),VK_END);
-    const HWND trim=GetDlgItem(editor,TRIM_TILE);
-    for (int clicks=0;SendMessageW(trim,BM_GETCHECK,0,0)!=BST_CHECKED;++clicks) {
-        expect(clicks<3,L"three clicks never tick the box");
-        const auto before=SendMessageW(trim,BM_GETCHECK,0,0);
-        input::click(middle(trim));
-        until([&] {return SendMessageW(trim,BM_GETCHECK,0,0)!=before;},L"a click changes the box",8000);
-    }
+    turnTo(GetDlgItem(editor,TRIM_TILE),BST_CHECKED);
     press(editor,IDOK);
     // The menu saves once the editor has closed: the file is waited for, as after every dialog.
     until([&] {
@@ -1773,7 +1777,8 @@ void tileNotifications() {
 }
 // A real player, known to Windows through its media controls: nothing shows until the settings ask
 // for it. Then its tile shows what it plays, follows it while the menu is open, and its buttons
-// pause it, resume it and go to the next track without closing the menu.
+// pause it, resume it and go to the next track without closing the menu. The tile can have a
+// setting of its own.
 void playerTile() {
     const TestFolder files;
     const StartMenuShortcut shortcut(A1);
@@ -1796,6 +1801,13 @@ void playerTile() {
         tick(settings,PLAYING_STYLE,wanted);
         saveSettings(settings);
         until([&] {return menu.saved().style.playing==wanted;},L"the choice is saved",8000);
+        menu.show();
+    };
+    const auto chooseOwn=[&](LRESULT state,int wanted) {
+        const HWND editor=openEditor(menu,A1);
+        turnTo(GetDlgItem(editor,PLAYING_TILE),state);
+        press(editor,IDOK);
+        until([&] {return savedTile(menu,A1).playing==wanted;},L"the choice for the tile is saved",8000);
         menu.show();
     };
     shows(nullptr,false,L"without a choice of the user, no player shows");
@@ -1824,6 +1836,10 @@ void playerTile() {
     shows(L"First",true,L"the tile shows a player that has started");
     choose(false);
     shows(nullptr,false,L"no player shows once the settings do not want it");
+    chooseOwn(BST_CHECKED,1);
+    shows(L"First",true,L"the tile shows the track by a choice of its own");
+    chooseOwn(BST_INDETERMINATE,UseGlobal);
+    shows(nullptr,false,L"the tile follows the settings again");
     choose(true);
     shows(L"First",true,L"the tile shows the same track once the settings want it again");
 }
