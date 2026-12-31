@@ -18,6 +18,10 @@ enum Labels : std::int8_t { UseGlobal=-1, Always=1, Never=2 };
 enum Notifications : std::int8_t { NoNotifications, CountNotifications, ReadNotifications };
 // How the menu comes and goes: it fades, it slides a short way from the taskbar, or both.
 enum class Animation : std::int8_t { Fade, Slide, FadeAndSlide };
+// Where a menu that does not fill the screen stands. The sides that are not held can be pulled:
+// both of them where it is centred.
+enum class Across : std::int8_t { Left, Center, Right, StartButton };
+enum class Down : std::int8_t { Top, Center, Bottom };
 struct Appearance {
     int columns=3, labels=Never, zoom=50; // At 100 the icon spans the whole tile.
     unsigned tint=0x100f12, tileColor=0xffffff;
@@ -37,7 +41,11 @@ struct Appearance {
     bool updates=false; // Look for a new version once a week.
     int notifications=NoNotifications;
     bool playing=false; // The tile of a player shows what it plays.
+    bool fullScreen=true;
+    Across across=Across::StartButton;
+    Down down=Down::Bottom;
 };
+constexpr int leastMenu=96; // Each way, before the scale of the screen: enough to catch the menu again.
 // A position counts tile steps and inter-group spacing separately so that it
 // survives changes in tile size, screen resolution and DPI.
 struct GroupPosition {
@@ -149,6 +157,8 @@ struct Layout {
     Appearance style;
     vector<Group> groups;
     bool initialized = false;
+    // The size of a menu that does not fill the screen, before the scale of the screen. 0: never chosen.
+    int menuWidth=0, menuHeight=0;
     Ids previous;
     int index(const wstring& group) const;
     Tile* find(const wstring& id);

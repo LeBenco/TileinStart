@@ -1986,6 +1986,54 @@ static void checkMenuFade() {
     std::cout << "PASS menu animation: fade endpoints, mid-animation reversal, slide, side of the taskbar\n";
 }
 
+// Where a menu that does not fill the screen stands, which sides can be pulled, and how far.
+static void checkMenuPlace() {
+    using namespace tis;
+    const auto same=[](const RECT& a,const RECT& b) {return EqualRect(&a,&b)!=FALSE;};
+    constexpr RECT work{0,0,1920,1040},button{600,1040,648,1080},unknown{};
+    constexpr SIZE size{800,600};
+    constexpr POINT below{0,1};
+    Appearance a;
+    assert(same(placed(work,size,a,below,button),work) && sideAt({1919,0},work,a)==HTCLIENT);
+    a.fullScreen=false;
+    const auto menu=placed(work,size,a,below,button);
+    assert(same(menu,{600,440,1400,1040}));
+    assert(same(placed(work,size,a,below,unknown),{0,440,800,1040}));
+    // Against the button even when there is less room than its width on its right.
+    assert(same(placed(work,size,a,below,{1300,1040,1348,1080}),{1300,440,1920,1040}));
+    assert(same(placed(work,size,a,below,{1800,1040,1848,1080}),{1620,440,1920,1040}));
+    assert(same(placed({60,0,1920,1080},size,a,{-1,0},{0,0,60,48}),{60,480,860,1080}));
+    assert(same(placed({0,0,1860,1080},size,a,{1,0},{1860,0,1920,48}),{1060,480,1860,1080}));
+    // The sides that hold it do not move. A corner reaches twice as far as a side.
+    const auto side=[&](LONG x,LONG y) {return sideAt({x,y},menu,a);};
+    assert(side(1000,700)==HTCLIENT && side(600,700)==HTCLIENT && side(1000,1039)==HTCLIENT && side(600,1039)==HTCLIENT);
+    assert(side(1399,700)==HTRIGHT && side(1393,700)==HTCLIENT && side(1000,440)==HTTOP && side(1000,446)==HTCLIENT);
+    assert(side(1399,440)==HTTOPRIGHT && side(1390,440)==HTTOPRIGHT && side(1399,450)==HTTOPRIGHT && side(600,440)==HTTOP);
+    assert(side(1400,700)==HTCLIENT);
+    const auto pulled=[&](WPARAM held,LONG x,LONG y) {return pulledTo(menu,held,{x,y},work,a);};
+    assert(same(pulled(HTTOPRIGHT,-100,50),{600,490,1300,1040}) && same(pulled(HTTOP,-100,50),{600,490,1400,1040}));
+    assert(same(pulled(HTTOPRIGHT,5000,-5000),{600,0,1920,1040}) && same(pulled(HTTOPRIGHT,-5000,5000),{600,944,696,1040}));
+    // Both sides of a centred menu move alike.
+    a.across=Across::Center;
+    a.down=Down::Center;
+    const auto centred=placed(work,size,a,below,button);
+    assert(same(centred,{560,220,1360,820}) && sideAt({560,220},centred,a)==HTTOPLEFT && sideAt({1359,819},centred,a)==HTBOTTOMRIGHT);
+    assert(same(pulledTo(centred,HTRIGHT,{40,0},work,a),{520,220,1400,820}) && same(pulledTo(centred,HTTOPLEFT,{40,-20},work,a),{600,200,1320,840}));
+    assert(same(pulledTo(centred,HTBOTTOMLEFT,{-5000,5000},work,a),work));
+    a.across=Across::Right;
+    a.down=Down::Top;
+    const auto other=placed(work,size,a,below,button);
+    assert(same(other,{1120,0,1920,600}) && sideAt({1120,599},other,a)==HTBOTTOMLEFT && sideAt({1919,0},other,a)==HTCLIENT);
+    assert(same(placed(work,{4000,4000},a,below,button),work));
+    // A menu that slides toward the taskbar is only cut where it would cover it.
+    workArea=work;
+    for (const auto& [home,seen]:{std::pair(menu,RECT{0,0,800,590}),std::pair(other,RECT{0,0,800,600}),std::pair(work,RECT{0,0,1920,1030})}) {
+        menuHome=home;
+        assert(same(uncovered(10),seen));
+    }
+    workArea=menuHome={};
+    std::cout << "PASS menu that does not fill the screen: places, sides to pull, limits\n";
+}
 static bool lit(const Gdiplus::Color& pixel) {return pixel.GetRed()>160;}
 static void checkTileLabels() {
     using namespace tis;
@@ -2543,6 +2591,7 @@ int main(int argc,char**) {
     checkTileSizes();
     using namespace tis;
     checkMenuFade();
+    checkMenuPlace();
     if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return 1;
     ULONG_PTR token{};
     GdiplusStartupInput input;
@@ -2600,6 +2649,15 @@ int main(int argc,char**) {
         assert(first.size()==6 && first[n].Y>first[0].Y && first[n-1].Y==first[0].Y);
         assert(first[0].X==first[n].X);
     }
+    // A low menu keeps the buttons it has room for: the two at the top, then those at the bottom.
+    const float tall=height;
+    for (const auto& [low,buttons]:{std::pair(400.f,8),std::pair(300.f,6),std::pair(96.f,2)}) {
+        height=low;
+        arrangeHits();
+        assert(std::count_if(hits.begin(),hits.end(),[](const Hit& h) {return h.kind>=Applications;})==buttons);
+        assert(at({25,76}).kind==Refresh && (low<150 || at({25,low-24}).kind==Power));
+    }
+    height=tall;
     if (argc>1) {
         for (auto& group : layout.groups) for (auto& t : group.tiles) {
             for (auto& a : catalog) if (a.name==t.app.name) t.app.id=a.id;

@@ -788,6 +788,18 @@ struct StyleEditor {
         ComboBox_AddString(cb,tr(L"Fade and slide"));
         ComboBox_SetCurSel(cb,static_cast<int>(copy.animation));
     }
+    void loadPlace(HWND h) const {
+        CheckDlgButton(h,FULL_SCREEN,copy.fullScreen?BST_CHECKED:BST_UNCHECKED);
+        // In the order of Across and of Down.
+        auto cb=GetDlgItem(h,ACROSS_CTL);
+        ComboBox_ResetContent(cb);
+        for (const auto* name:{tr(L"Left"),tr(L"Center"),tr(L"Right"),tr(L"Aligned with the Start button")}) ComboBox_AddString(cb,name);
+        ComboBox_SetCurSel(cb,static_cast<int>(copy.across));
+        cb=GetDlgItem(h,DOWN_CTL);
+        ComboBox_ResetContent(cb);
+        for (const auto* name:{tr(L"Top"),tr(L"Center"),tr(L"Bottom")}) ComboBox_AddString(cb,name);
+        ComboBox_SetCurSel(cb,static_cast<int>(copy.down));
+    }
     void showAccess(HWND h) const {
         tis::showAccess(h,copy.notifications,tr(L"If an app has notifications, Tile in Start can show how many there are."),
                         tr(L"Windows blocks access to notifications. <a>Open the Windows settings</a>"));
@@ -795,6 +807,7 @@ struct StyleEditor {
     void load(HWND h) {
         loadLanguages(h);
         loadAnimation(h);
+        loadPlace(h);
         auto cb=GetDlgItem(h,COLUMNS_CTL);
         ComboBox_ResetContent(cb);
         for (auto s : {L"3",L"4",L"5"}) ComboBox_AddString(cb,s);
@@ -829,6 +842,7 @@ struct StyleEditor {
         EnableWindow(GetDlgItem(h,DEFAULT_FOLDER),!folders.valid || copy.folderOpacity>=0);
         SetDlgItemTextW(h,FOLDER_ALPHA_TEXT,(std::to_wstring(100-folderFill(copy).opacity)+L" %").c_str());
         EnableWindow(GetDlgItem(h,SHADE_CTL),copy.wallpaper);
+        for (const int id:{ACROSS_CTL,DOWN_CTL}) EnableWindow(GetDlgItem(h,id),!copy.fullScreen);
         const Appearance defaults;
         EnableWindow(GetDlgItem(h,DEFAULT_ZOOM),copy.zoom!=defaults.zoom);
         EnableWindow(GetDlgItem(h,DEFAULT_BG),!tiles.valid || copy.tileColor!=defaults.tileColor ||
@@ -993,6 +1007,14 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             a.replacePlate=IsDlgButtonChecked(h,PLATE_STYLE)==BST_CHECKED;break;
         case PLAYING_STYLE:
             a.playing=IsDlgButtonChecked(h,PLAYING_STYLE)==BST_CHECKED;break;
+        case FULL_SCREEN:
+            a.fullScreen=IsDlgButtonChecked(h,FULL_SCREEN)==BST_CHECKED;
+            break;
+        case ACROSS_CTL: case DOWN_CTL:
+            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
+            a.across=static_cast<Across>(ComboBox_GetCurSel(GetDlgItem(h,ACROSS_CTL)));
+            a.down=static_cast<Down>(ComboBox_GetCurSel(GetDlgItem(h,DOWN_CTL)));
+            break;
         case SCROLL_VERTICAL:
             a.scrollVertical=IsDlgButtonChecked(h,SCROLL_VERTICAL)==BST_CHECKED;break;
         case SCROLL_HORIZONTAL:

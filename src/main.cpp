@@ -134,6 +134,8 @@ bool again=false,applying=false,busy=false,buttonOK=false,keyboardOK=true,draggi
 wstring failure;
 float dpi=1,width=0,height=0,offset=0,limit=0;
 float sideways=0,reach=0; // The same sideways: how far the board is scrolled to the left, and how far it can be.
+RECT workArea{}; // The screen without its taskbar, once the menu has been given its place.
+RECT menuHome{}; // Where the menu stands once open: the work area, or a part of it.
 constexpr float head=12,foot=8,margin=86;
 constexpr float rail=58; // The side bar. A board scrolled sideways does not show under it.
 enum Kind { Nothing, TileHit, Heading, Applications, Refresh, Style, WindowsSettings, Account, Power, Docs, Photos };
@@ -598,12 +600,12 @@ void arrangeHits() {
         hits.push_back({Heading,i,-1,{b.bounds.X,b.bounds.Y,b.bounds.Width,50}});
         for (int j=0;j<b.count;++j) hits.push_back({TileHit,i,j,board.tile(i,j)});
     }
-    hits.push_back({Docs,-1,-1,{0,height-288,50,48}});
-    hits.push_back({Photos,-1,-1,{0,height-240,50,48}});
-    hits.push_back({Style,-1,-1,{0,height-192,50,48}});
-    hits.push_back({WindowsSettings,-1,-1,{0,height-144,50,48}});
-    hits.push_back({Account,-1,-1,{0,height-96,50,48}});
-    hits.push_back({Power,-1,-1,{0,height-48,50,48}});
+    // From the bottom, those that a low menu has room for under the two at the top.
+    float up=288;
+    for (const auto kind:{Docs,Photos,Style,WindowsSettings,Account,Power}) {
+        if (height-up>=100) hits.push_back({kind,-1,-1,{0,height-up,50,48}});
+        up-=48;
+    }
     // A gap near the bottom must not extend the scroll range on every frame.
     limit=board.limit;
     offset=std::clamp(offset,0.f,limit);
@@ -838,12 +840,19 @@ void setup(Graphics& g,bool opaque=false) {
     g.SetTextRenderingHint(opaque?textSmoothing():TextRenderingHintAntiAliasGridFit);
 }
 
-void drawBackdrop(Graphics& g) {
+// The picture covers the work area. A smaller menu shows the part that is behind it: nothing is
+// scaled again when its size changes.
+RectF pictureArea() {
+    if (IsRectEmpty(&workArea)) return {0,0,width,height};
+    return {static_cast<float>(workArea.left-menuHome.left)/dpi,static_cast<float>(workArea.top-menuHome.top)/dpi,
+            static_cast<float>(workArea.right-workArea.left)/dpi,static_cast<float>(workArea.bottom-workArea.top)/dpi};
+}
+void drawBackdrop(Graphics& g,const RectF& all) {
     const auto& a=currentStyle();
     g.Clear(Color(0xff000000|a.tint));
     if (wallpaper) {
         const auto w=static_cast<float>(wallpaper->GetWidth()),h=static_cast<float>(wallpaper->GetHeight());
-        float s=std::max(width/w,height/h);
+        float s=std::max(all.Width/w,all.Height/h);
         g.SetInterpolationMode(InterpolationModeBilinear);
         // A blurred picture is small and much enlarged here: its edges repeat, or the border of
         // the menu would fade to black.
@@ -851,10 +860,10 @@ void drawBackdrop(Graphics& g) {
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
         ImageAttributes edges;
         edges.SetWrapMode(WrapModeTileFlipXY);
-        g.DrawImage(wallpaper.get(),RectF((width-w*s)/2,(height-h*s)/2,w*s,h*s),0.f,0.f,w,h,UnitPixel,&edges);
+        g.DrawImage(wallpaper.get(),RectF(all.X+(all.Width-w*s)/2,all.Y+(all.Height-h*s)/2,w*s,h*s),0.f,0.f,w,h,UnitPixel,&edges);
         g.Restore(state);
         SolidBrush shade(Color((a.shade*255u/100<<24)|a.tint));
-        g.FillRectangle(&shade,RectF(0,0,width,height));
+        g.FillRectangle(&shade,all);
         g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
     }
 }
@@ -898,6 +907,26 @@ Picture folderContents(const Tile& folder) {
     return image;
 }
 
+// A side or a corner of the menu that the mouse holds. Windows can resize a window, but moves it
+// and shows what it paints at different instants: the picture behind would jump. Meanwhile a
+// still window as large as the work area stands in for the menu, and only the part of it that
+// shows changes.
+struct Pull {
+    WPARAM side;
+    POINT start;
+    RECT from;
+    HWND stand=nullptr; // From the first movement on.
+    RECT shown{};       // The part of it that shows.
+    Images tiles{};     // Each tile, painted once.
+    int steps=0;
+    double longest=0;
+    Pull(WPARAM held,const POINT& at,const RECT& place) : side(held),start(at),from(place) {}
+    Pull(const Pull&)=delete;
+    Pull& operator=(const Pull&)=delete;
+    ~Pull() {if (stand) DestroyWindow(stand);}
+};
+std::unique_ptr<Pull> pull;
+
 struct TilePreview { Tile tile; Picture image; };
 std::optional<TilePreview> tilePreview;
 // "size" gives the places the rectangle spans.
@@ -920,16 +949,23 @@ void paintTile(Graphics& g,const Tile& t,RectF r,bool hot,Span size={}) {
         if (showsContents(t) || (t.folder() && it!=images.end() && !image)) image=folderContents(t);
         drawTile(canvas,currentStyle(),t,image,rect,highlight,false,size,part,noticeOn(t),cardOf(currentStyle(),t,size).get());
     };
-    if (!gesture) {render(g,r,hot);return;}
+    const bool pulled=pull && pull->stand;
+    if (!gesture && !pulled) {render(g,r,hot);return;}
     // Render once per moving/overlapping tile. Keep alpha so a translucent
     // tile can cross a different part of the wallpaper without a baked halo.
     // The caption is written on the menu itself, or it would lose ClearType during a move.
     // The hover stroke extends beyond the tile. Leave room for it and
     // keep the normal sprite distinct for the settling animation.
     const float pad=hot?2.f:0.f;
-    auto& sprite=hot?gesture->hoveredTile:gesture->sprites[t.app.id];
+    auto& sprite=pulled?pull->tiles[t.app.id]:hot?gesture->hoveredTile:gesture->sprites[t.app.id];
     const int w=static_cast<int>(std::ceil((r.Width+2*pad)*dpi));
     const int h=static_cast<int>(std::ceil((r.Height+2*pad)*dpi));
+    // The tiles may change their size at each step of a pull. They are stretched, and only
+    // painted again when it has changed a lot: they are sharp again when the mouse lets go.
+    if (pulled && sprite) {
+        const int had=static_cast<int>(sprite->GetWidth());
+        if (w*4>had*5 || w*2<had) sprite.reset();
+    }
     if (!sprite) {
         auto image=std::make_shared<Bitmap>(w,h,PixelFormat32bppPARGB);
         if (image->GetLastStatus()!=Ok) {render(g,r,hot);return;}
@@ -948,7 +984,7 @@ void paintTile(Graphics& g,const Tile& t,RectF r,bool hot,Span size={}) {
     r.Y=std::round(r.Y*dpi)/dpi;
     r.Width=static_cast<float>(w)/dpi;
     r.Height=static_cast<float>(h)/dpi;
-    g.DrawImage(sprite.get(),r,0.f,0.f,static_cast<float>(w),static_cast<float>(h),UnitPixel);
+    g.DrawImage(sprite.get(),r,0.f,0.f,static_cast<float>(sprite->GetWidth()),static_cast<float>(sprite->GetHeight()),UnitPixel);
     g.Restore(state);
     caption.X=r.X+pad;
     caption.Y=r.Y+pad;
@@ -1566,7 +1602,7 @@ void drawSearch(Graphics& g) {
 
 void draw(Graphics& g,bool hasBackdrop=false) {
     setup(g,true);
-    if (!hasBackdrop) drawBackdrop(g);
+    if (!hasBackdrop) drawBackdrop(g,pictureArea());
     if (finder) {drawSearch(g);return;}
     RectF dirty;
     g.GetVisibleClipBounds(&dirty);
@@ -1721,15 +1757,16 @@ void paintRegion(HDC dc,const RECT& client,const RECT& area) {
     arrangeHits();
     if (!reuse) {
         if (wallpaper && !backdrop) {
-            auto layer=std::make_unique<Surface>(dc,client.right,client.bottom);
+            const auto all=pictureArea();
+            auto layer=std::make_unique<Surface>(dc,static_cast<int>(std::lround(all.Width*dpi)),static_cast<int>(std::lround(all.Height*dpi)));
             if (layer->previous) {
                 Graphics g(layer->dc);
                 setup(g);
-                drawBackdrop(g);
+                drawBackdrop(g,{0,0,all.Width,all.Height});
                 backdrop=std::move(layer);
             }
         }
-        const bool restored=backdrop && BitBlt(frame.dc,0,0,w,h,backdrop->dc,x,y,SRCCOPY);
+        const bool restored=backdrop && BitBlt(frame.dc,0,0,w,h,backdrop->dc,x+menuHome.left-workArea.left,y+menuHome.top-workArea.top,SRCCOPY);
         Graphics g(frame.dc);
         g.TranslateTransform(-static_cast<float>(x),-static_cast<float>(y));
         draw(g,restored);
@@ -1785,14 +1822,20 @@ POINT taskbarSide(const RECT& screen,const RECT& work) {
     return {0,1};
 }
 constexpr float slideTravel=40; // The way a sliding menu covers, before the scale of the screen.
-RECT menuHome{};                // Where the menu stands once open: the work area.
 POINT taskbarStep{0,1};
 int slid=0;                     // How far from there it stands now, toward the taskbar.
 // The part of the menu that shows when it stands that far from its place, toward the taskbar:
 // the rest would cover the taskbar.
 RECT uncovered(int distance) {
-    return {std::max(0L,-taskbarStep.x*distance),std::max(0L,-taskbarStep.y*distance),
-            menuHome.right-menuHome.left-std::max(0L,taskbarStep.x*distance),menuHome.bottom-menuHome.top-std::max(0L,taskbarStep.y*distance)};
+    RECT moved=menuHome,part{};
+    OffsetRect(&moved,taskbarStep.x*distance,taskbarStep.y*distance);
+    IntersectRect(&part,&moved,&workArea);
+    OffsetRect(&part,-moved.left,-moved.top);
+    return part;
+}
+// Only that part of the window shows, or all of it without a region, which then belongs to Windows.
+void cutWindow(HWND window,HRGN seen) {
+    if (!SetWindowRgn(window,seen,FALSE) && seen) DeleteObject(seen);
 }
 // Stands the menu that far from its place. Windows moves the picture of the menu that it already
 // has; only the strip that comes into view is drawn, from the picture the menu keeps of itself
@@ -1801,8 +1844,7 @@ void slide(int distance) {
     if (distance==slid) return;
     const auto cut=[distance] {
         const RECT part=uncovered(distance);
-        const HRGN seen=distance?CreateRectRgnIndirect(&part):nullptr;
-        if (!SetWindowRgn(hwnd,seen,FALSE) && seen) DeleteObject(seen);
+        cutWindow(hwnd,distance?CreateRectRgnIndirect(&part):nullptr);
     };
     const auto move=[distance] {
         SetWindowPos(hwnd,nullptr,menuHome.left+taskbarStep.x*distance,menuHome.top+taskbarStep.y*distance,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
@@ -1876,27 +1918,200 @@ void transition(bool open) {
         else finishHide();
     }
 }
-void position() {
+// Where the menu stands in the work area. "size" is that of a menu that does not fill it, and
+// "button" the Start button, empty when it is not known: the menu then goes to the left.
+RECT placed(const RECT& work,const SIZE& size,const Appearance& a,const POINT& taskbar,const RECT& button) {
+    if (a.fullScreen) return work;
+    const LONG wide=work.right-work.left,tall=work.bottom-work.top;
+    LONG w=std::min(size.cx,wide);
+    const LONG h=std::min(size.cy,tall);
+    LONG x=0,y=0;
+    if (a.across==Across::Center) x=(wide-w)/2;
+    else if (a.across==Across::Right) x=wide-w;
+    else if (a.across==Across::StartButton && taskbar.x) x=taskbar.x>0?wide-w:0; // Beside a taskbar that stands on that side.
+    else if (a.across==Across::StartButton && !IsRectEmpty(&button)) {
+        // Always against the button. Narrower for a time when there is less room than its width,
+        // but never too narrow to be used.
+        x=std::clamp(button.left-work.left,0L,std::max(0L,wide-std::lround(300*dpi)));
+        w=std::min(w,wide-x);
+    }
+    if (a.down==Down::Center) y=(tall-h)/2;
+    else if (a.down==Down::Bottom) y=tall-h;
+    return {work.left+x,work.top+y,work.left+x+w,work.top+y+h};
+}
+RECT menuPlace() {
+    // The first time, about two groups across.
+    SIZE size{std::lround(static_cast<float>(layout.menuWidth)*dpi),std::lround(static_cast<float>(layout.menuHeight)*dpi)};
+    if (!size.cx) size.cx=std::min(std::lround(1000*dpi),(workArea.right-workArea.left)*55/100);
+    if (!size.cy) size.cy=(workArea.bottom-workArea.top)*7/10;
+    return placed(workArea,size,currentStyle(),taskbarStep,startRect());
+}
+// The size alone: Windows is told afterwards.
+void resize(const RECT& place) {
+    menuHome=place;
+    width=static_cast<float>(place.right-place.left)/dpi;
+    height=static_cast<float>(place.bottom-place.top)/dpi;
+}
+void takePlace(UINT flags=0) {
+    slid=0;
+    cutWindow(hwnd,nullptr);
+    // Once open, it stays behind the settings.
+    if (fade.open) flags|=SWP_NOZORDER;
+    SetWindowPos(hwnd,HWND_TOPMOST,menuHome.left,menuHome.top,menuHome.right-menuHome.left,menuHome.bottom-menuHome.top,SWP_NOACTIVATE|flags);
+}
+// What stands over the tiles goes away before they are laid out for another size.
+void clearBoard() {
     tileTip.clear();
     endTree();
     endSearch();
     finishTitle(EndEdit::Blur);
     interruptGesture();
     dropFolder();
+}
+void endPull(bool keep=true);
+void position() {
+    endPull(false);
+    clearBoard();
     backdrop.reset();
     dpi=GetDpiForWindow(hwnd)/96.f;
-    RECT work;
-    SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
-    int w=work.right-work.left,h=work.bottom-work.top;
-    width=w/dpi;
-    height=h/dpi;
-    menuHome=work;
+    SystemParametersInfoW(SPI_GETWORKAREA,0,&workArea,0);
     MONITORINFO screen{};
     screen.cbSize=sizeof(screen);
-    taskbarStep=GetMonitorInfoW(MonitorFromRect(&work,MONITOR_DEFAULTTOPRIMARY),&screen)?taskbarSide(screen.rcMonitor,work):POINT{0,1};
-    slid=0;
-    SetWindowRgn(hwnd,nullptr,FALSE);
-    SetWindowPos(hwnd,HWND_TOPMOST,work.left,work.top,w,h,SWP_NOACTIVATE);
+    taskbarStep=GetMonitorInfoW(MonitorFromRect(&workArea,MONITOR_DEFAULTTOPRIMARY),&screen)?taskbarSide(screen.rcMonitor,workArea):POINT{0,1};
+    resize(menuPlace());
+    takePlace();
+}
+// The settings or the Start button have changed while the menu is open.
+void follow() {
+    if (!fade.open || pull) return;
+    const auto place=menuPlace();
+    if (EqualRect(&place,&menuHome)) return;
+    position();
+    redraw();
+}
+// The part of the menu under that point of the screen, for Windows: a side or a corner that can
+// be pulled, or the inside. The sides that hold the menu in its place cannot.
+LRESULT sideAt(const POINT& p,const RECT& menu,const Appearance& a) {
+    if (a.fullScreen || !PtInRect(&menu,p)) return HTCLIENT;
+    const auto thick=std::lround(6*dpi);
+    const bool freeLeft=a.across==Across::Center || a.across==Across::Right,freeRight=a.across!=Across::Right,
+               freeTop=a.down!=Down::Top,freeBottom=a.down!=Down::Bottom;
+    const auto within=[&](LONG depth) {
+        struct {bool left,top,right,bottom;} sides{freeLeft && p.x<menu.left+depth,freeTop && p.y<menu.top+depth,
+                                                   freeRight && p.x>=menu.right-depth,freeBottom && p.y>=menu.bottom-depth};
+        return sides;
+    };
+    // A corner is easier to catch than a side: it reaches twice as far along both.
+    const auto on=within(thick),by=within(2*thick);
+    if ((on.left && by.top) || (on.top && by.left)) return HTTOPLEFT;
+    if ((on.right && by.top) || (on.top && by.right)) return HTTOPRIGHT;
+    if ((on.left && by.bottom) || (on.bottom && by.left)) return HTBOTTOMLEFT;
+    if ((on.right && by.bottom) || (on.bottom && by.right)) return HTBOTTOMRIGHT;
+    return on.left?HTLEFT:on.right?HTRIGHT:on.top?HTTOP:on.bottom?HTBOTTOM:HTCLIENT;
+}
+// The menu once that side has been pulled that far. It stays in the work area.
+RECT pulledTo(RECT menu,WPARAM side,const POINT& by,const RECT& work,const Appearance& a) {
+    const auto stretch=[](LONG& low,LONG& high,bool first,bool last,LONG step,LONG start,LONG end,bool centred) {
+        if (!first && !last) return;
+        const LONG least=std::min(std::lround(leastMenu*dpi),end-start);
+        if (centred) {
+            // Both sides move alike.
+            const LONG size=std::clamp(high-low+(last?2:-2)*step,least,end-start);
+            low=start+(end-start-size)/2;
+            high=low+size;
+        } else if (first) low=std::clamp(low+step,start,std::max(start,high-least));
+        else high=std::clamp(high+step,std::min(end,low+least),end);
+    };
+    stretch(menu.left,menu.right,side==HTLEFT || side==HTTOPLEFT || side==HTBOTTOMLEFT,side==HTRIGHT || side==HTTOPRIGHT || side==HTBOTTOMRIGHT,
+            by.x,work.left,work.right,a.across==Across::Center);
+    stretch(menu.top,menu.bottom,side==HTTOP || side==HTTOPLEFT || side==HTTOPRIGHT,side==HTBOTTOM || side==HTBOTTOMLEFT || side==HTBOTTOMRIGHT,
+            by.y,work.top,work.bottom,a.down==Down::Center);
+    return menu;
+}
+// Paints the menu aside, then shows it in the window that stands in for it.
+void showPull() {
+    const auto before=Clock::now();
+    const RECT all{0,0,menuHome.right-menuHome.left,menuHome.bottom-menuHome.top};
+    RECT part=menuHome;
+    OffsetRect(&part,-workArea.left,-workArea.top);
+    HDC dc=GetDC(hwnd);
+    const Surface frame(dc,all.right,all.bottom);
+    ReleaseDC(hwnd,dc);
+    if (!frame.previous) return;
+    paintRegion(frame.dc,all,all);
+    // What is new is painted before what is gone is cut.
+    const HRGN both=CreateRectRgnIndirect(&part),former=CreateRectRgnIndirect(&pull->shown);
+    CombineRgn(both,both,former,RGN_OR);
+    DeleteObject(former);
+    cutWindow(pull->stand,both);
+    dc=GetDC(pull->stand);
+    BitBlt(dc,part.left,part.top,all.right,all.bottom,frame.dc,0,0,SRCCOPY);
+    GdiFlush();
+    ReleaseDC(pull->stand,dc);
+    cutWindow(pull->stand,CreateRectRgnIndirect(&part));
+    pull->shown=part;
+    ++pull->steps;
+    pull->longest=std::max(pull->longest,millis(before));
+}
+void beginPull() {
+    clearBoard();
+    hover=focus={};
+    static const ATOM type=[] {
+        WNDCLASSEXW wc{};
+        wc.cbSize=sizeof(wc);
+        wc.hInstance=GetModuleHandleW(nullptr);
+        wc.lpfnWndProc=DefWindowProcW;
+        wc.lpszClassName=L"TileinStart.Pull";
+        return RegisterClassExW(&wc);
+    }();
+    const HWND window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT,MAKEINTATOM(type),L"",WS_POPUP,
+        workArea.left,workArea.top,workArea.right-workArea.left,workArea.bottom-workArea.top,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!window) return;
+    // Square corners on Windows 11, as those of the menu. This SDK does not name them yet.
+    constexpr DWORD cornerPreference=33; // DWMWA_WINDOW_CORNER_PREFERENCE
+    constexpr int square=1;              // DWMWCP_DONOTROUND
+    DwmSetWindowAttribute(window,cornerPreference,&square,sizeof(square));
+    pull->stand=window;
+    pull->shown=menuHome;
+    OffsetRect(&pull->shown,-workArea.left,-workArea.top);
+    // Painted before it is seen, and right above the menu: the settings stay in front.
+    SetLayeredWindowAttributes(window,0,0,LWA_ALPHA);
+    SetWindowPos(window,GetWindow(hwnd,GW_HWNDPREV),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    showPull();
+    SetLayeredWindowAttributes(window,0,255,LWA_ALPHA);
+    DwmFlush();
+    // The menu is seen no more, but keeps the mouse and the keyboard.
+    cutWindow(hwnd,CreateRectRgn(0,0,0,0));
+}
+// To that point of the menu, whose own window has not moved.
+void movePull(POINT p) {
+    ClientToScreen(hwnd,&p);
+    const auto place=pulledTo(pull->from,pull->side,{p.x-pull->start.x,p.y-pull->start.y},workArea,currentStyle());
+    if (EqualRect(&place,&menuHome)) return;
+    if (!pull->stand) beginPull();
+    if (!pull->stand) return;
+    resize(place);
+    showPull();
+}
+// The menu takes the place it was given, or goes back to the one it had.
+void endPull(bool keep) {
+    if (!pull) return;
+    const auto done=std::move(pull);
+    if (GetCapture()==hwnd) ReleaseCapture();
+    if (!done->stand) return;
+    if (!keep) resize(done->from);
+    forgetFrame();
+    takePlace(SWP_NOCOPYBITS|SWP_NOREDRAW);
+    InvalidateRect(hwnd,nullptr,FALSE);
+    UpdateWindow(hwnd);
+    GdiFlush();
+    DwmFlush(); // On screen before what stood in for it goes.
+    if (!keep) return;
+    trace(L"resized\t"+to_wstring(menuHome.right-menuHome.left)+L"\t"+to_wstring(menuHome.bottom-menuHome.top)+L"\t"+to_wstring(done->steps)+L"\t"+to_wstring(done->longest));
+    // A side that did not move keeps the size it was given, even where there is no room for it now.
+    if (menuHome.right-menuHome.left!=done->from.right-done->from.left) layout.menuWidth=static_cast<int>(std::lround(width));
+    if (menuHome.bottom-menuHome.top!=done->from.bottom-done->from.top) layout.menuHeight=static_cast<int>(std::lround(height));
+    save();
 }
 void focusMenu(bool userRequest) {
     SetForegroundWindow(hwnd);
@@ -2064,6 +2279,8 @@ void showMenu(bool request=true,WPARAM release=0,bool nativeStart=false) {
     }
     trace(L"paint\t"+to_wstring(millis(before))+L"\t"+to_wstring(tileCount()));
     if (request) requestSync();
+    // The icons of the taskbar may have moved the Start button since it was last looked for.
+    if (!currentStyle().fullScreen) refreshButton();
     readNotifications();
     readPlayers();
     readWidgets();
@@ -2071,6 +2288,7 @@ void showMenu(bool request=true,WPARAM release=0,bool nativeStart=false) {
 }
 void hideMenu() {
     if (!fade.open) return;
+    endPull();
     tileTip.clear();
     interruptGesture();
     endLift(false);
@@ -2184,6 +2402,7 @@ void previewStyle(const Appearance& next) {
         backdrop.reset();
     } else if (tint) backdrop.reset();
     forgetFrame();
+    follow();
     redraw();
 }
 void enableStart() {
@@ -2767,6 +2986,9 @@ LRESULT writeScene() {
           to_wstring(std::lround(offset))+L"\t"+to_wstring(std::lround(limit))+L"\t"+to_wstring(dragging)+L"\t"+
           to_wstring(applying || waiting || busy)+L"\t"+to_wstring(std::lround(sideways))+L"\t"+to_wstring(std::lround(reach))+L"\t"+
           to_wstring(readings)+L"\t"+to_wstring(reading!=Reading::Idle || waiting || again)+L"\n";
+    const auto start=startRect();
+    text+=L"button\t"+to_wstring(!IsRectEmpty(&start))+L"\t"+to_wstring(start.left)+L"\t"+to_wstring(start.top)+L"\t"+
+          to_wstring(start.right-start.left)+L"\t"+to_wstring(start.bottom-start.top)+L"\n";
     if (visible) {
         static constexpr const wchar_t* sides[]={L"",L"",L"",L"applications",L"refresh",L"style",L"settings",L"account",L"power",L"documents",L"pictures"};
         for (const auto& hit:hits) {
@@ -2836,7 +3058,27 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
     }
     if (busy && forwardProgramMenu(m,wp,lp,menuResult)) return menuResult;
     if (m==taskbarCreated && taskbarCreated) {refreshButton();return 0;}
+    if (pull) switch (m) {
+    case WM_MOUSEMOVE:movePull({GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});return 0;
+    case WM_LBUTTONUP:movePull({GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});endPull();return 0;
+    case WM_CAPTURECHANGED:endPull();return 0;
+    case WM_KEYDOWN:
+        if (wp==VK_ESCAPE) endPull(false);
+        return 0;
+    case WM_CHAR: case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: case WM_RBUTTONDOWN: case WM_RBUTTONUP:return 0;
+    default:break;
+    }
     switch (m) {
+    case WM_NCHITTEST:
+        if (busy || dragging || !fade.open || !fade.complete()) break;
+        return sideAt({GET_X_LPARAM(lp),GET_Y_LPARAM(lp)},menuHome,currentStyle());
+    case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK:
+        if (wp<HTLEFT || wp>HTBOTTOMRIGHT) break;
+        if (!busy && !dragging) {
+            pull=std::make_unique<Pull>(wp,POINT{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)},menuHome);
+            SetCapture(w);
+        }
+        return 0;
     case WM_INITMENUPOPUP:
         if (widgetList && wp==reinterpret_cast<WPARAM>(widgetList)) {listWidgets();return 0;}
         break;
@@ -3142,7 +3384,9 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         }
         if (buttonOK!=(wp!=0)) forgetFrame();
         buttonOK=wp!=0;
-        trace(buttonOK?L"hook-ready":L"hook-unavailable");redraw();return 0;
+        trace(buttonOK?L"hook-ready":L"hook-unavailable");
+        if (!busy && !finder && !drawer && !folderView && !gesture && !editing) follow();
+        redraw();return 0;
     case sourceReady:
         if (auto done=Reading::Done;reading.compare_exchange_strong(done,Reading::Idle)) { ++readings;waiting=true;apply(); }
         return 0;

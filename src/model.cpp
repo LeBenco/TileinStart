@@ -437,6 +437,9 @@ void Layout::save(const fs::path& path) const {
     options.SetNamedValue(L"updates",JsonValue::CreateBooleanValue(style.updates));
     num(options,L"notifications",style.notifications);
     options.SetNamedValue(L"playing",JsonValue::CreateBooleanValue(style.playing));
+    options.SetNamedValue(L"fullScreen",JsonValue::CreateBooleanValue(style.fullScreen));
+    num(options,L"across",static_cast<int>(style.across));
+    num(options,L"down",static_cast<int>(style.down));
     if (!style.language.empty()) put(options,L"language",style.language);
     options.SetNamedValue(L"wallpaper",JsonValue::CreateBooleanValue(style.wallpaper));
     options.SetNamedValue(L"trim",JsonValue::CreateBooleanValue(style.trim));
@@ -445,6 +448,8 @@ void Layout::save(const fs::path& path) const {
     options.SetNamedValue(L"scrollHorizontal",JsonValue::CreateBooleanValue(style.scrollHorizontal));
     root.SetNamedValue(L"style",options);
     root.SetNamedValue(L"initialized",JsonValue::CreateBooleanValue(initialized));
+    if (menuWidth>0) num(root,L"menuWidth",menuWidth);
+    if (menuHeight>0) num(root,L"menuHeight",menuHeight);
     JsonArray seen, all;
     for (auto& id : previous) seen.Append(JsonValue::CreateStringValue(id));
     root.SetNamedValue(L"previous",seen);
@@ -497,8 +502,14 @@ Layout Layout::load(const fs::path& path) {
         a.updates=o.HasKey(L"updates") && o.GetNamedBoolean(L"updates");
         if (o.HasKey(L"notifications")) a.notifications=n(L"notifications",NoNotifications,ReadNotifications);
         a.playing=o.HasKey(L"playing") && o.GetNamedBoolean(L"playing");
+        a.fullScreen=!o.HasKey(L"fullScreen") || o.GetNamedBoolean(L"fullScreen");
+        if (o.HasKey(L"across")) a.across=static_cast<Across>(n(L"across",0,3));
+        if (o.HasKey(L"down")) a.down=static_cast<Down>(n(L"down",0,2));
     }
     layout.initialized=root.GetNamedBoolean(L"initialized");
+    const auto length=[&root](PCWSTR key) {return root.HasKey(key)?static_cast<int>(std::clamp(root.GetNamedNumber(key),static_cast<double>(leastMenu),32767.)):0;};
+    layout.menuWidth=length(L"menuWidth");
+    layout.menuHeight=length(L"menuHeight");
     for (auto s : root.GetNamedArray(L"previous")) layout.previous.insert(s.GetString().c_str());
     for (auto it : root.GetNamedArray(L"groups")) {
         auto g=it.GetObject();

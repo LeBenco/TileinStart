@@ -278,6 +278,8 @@ struct Scene {
     std::vector<Child> children;
     std::vector<Row> rows;
     std::vector<Branch> branches;
+    bool buttonKnown=false; // The Start button, where it is found.
+    RECT button{};
 
     const Tile* tile(const wstring& id) const {for (const auto& t:tiles) if (t.id==id) return &t;return nullptr;}
     const Tile& need(const wstring& id) const {if (const auto* t=tile(id)) return *t;fail(L"no tile "+id+L" on screen");}
@@ -316,6 +318,7 @@ Scene parse(const wstring& text) {
         const auto r=[&](size_t i) {return RECT{n(i),n(i+1),n(i)+n(i+2),n(i+1)+n(i+3)};};
         if (f.empty()) continue;
         if (f[0]==L"menu") {scene.visible=n(2)!=0;scene.menu=r(3);scene.offset=n(7);scene.limit=n(8);scene.dragging=n(9)!=0;scene.busy=n(10)!=0;scene.sideways=n(11);scene.reach=n(12);scene.readings=n(13);scene.reading=n(14)!=0;}
+        else if (f[0]==L"button") {scene.buttonKnown=n(1)!=0;scene.button=r(2);}
         else if (f[0]==L"group") scene.groups.push_back({n(1),r(2),s(6)});
         else if (f[0]==L"tile") scene.tiles.push_back({n(1),n(2),r(3),n(7),n(8)!=0,s(9),s(10),n(11),s(12)});
         else if (f[0]==L"player") scene.players.push_back({s(1),s(2),s(3),n(4)!=0,n(5)!=0,r(6),r(10)});
@@ -2335,29 +2338,151 @@ void menuAnimation() {
         expect(EqualRect(&after.menu,&before.menu) && EqualRect(&after.need(A1).r,&before.need(A1).r) && EqualRect(&after.need(B2).r,&before.need(B2).r),
                L"the menu did not come back as it was, "+name);
     };
-    // The next animation of the list, which is in the order of Animation.
-    const auto choose=[&](Animation kind) {
+    // The list is in the order of Animation.
+    const auto animate=[&](Animation kind) {
         const HWND settings=openSettings(menu);
-        const HWND list=GetDlgItem(settings,ANIMATION_CTL);
-        input::click(middle(list));
-        input::key(VK_DOWN,true);
-        input::key(VK_RETURN);
-        until([&] {return SendMessageW(list,CB_GETCURSEL,0,0)==static_cast<int>(kind);},L"the list chooses the animation",8000);
+        chooseEntry(GetDlgItem(settings,ANIMATION_CTL),static_cast<int>(kind));
         saveSettings(settings);
         until([&] {return menu.saved().style.animation==kind;},L"the animation is saved",8000);
         menu.show();
     };
     cycle(Animation::Fade,L"fade");
-    choose(Animation::Slide);
+    animate(Animation::Slide);
     cycle(Animation::Slide,L"slide");
-    choose(Animation::FadeAndSlide);
+    animate(Animation::FadeAndSlide);
     cycle(Animation::FadeAndSlide,L"fade and slide");
+}
+// A menu that does not fill the screen: the settings give it its place, and its free sides and
+// corners are pulled with the mouse, up to the whole work area. It keeps its size from one start
+// to the next.
+void menuSize() {
+    constexpr unsigned colour=0x206080;
+    auto layout=fixture();
+    layout.style.wallpaper=false;
+    layout.style.tint=colour;
+    Menu menu(&layout);
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
+    auto scene=menu.settle();
+    expect(EqualRect(&scene.menu,&work)!=FALSE,L"the menu does not fill the work area at first");
+    const auto text=[](const RECT& r) {return std::to_wstring(r.left)+L","+std::to_wstring(r.top)+L","+std::to_wstring(r.right)+L","+std::to_wstring(r.bottom);};
+    const auto alike=[](const RECT& a,const RECT& b) {
+        return std::abs(a.left-b.left)<=2 && std::abs(a.top-b.top)<=2 && std::abs(a.right-b.right)<=2 && std::abs(a.bottom-b.bottom)<=2;
+    };
+    // The window is where the menu says it is, and is drawn up to its edges, except where its
+    // settings hide it.
+    const auto stands=[&](const RECT& wanted,const wstring& when) {
+        RECT now{},window{};
+        until([&] {now=menu.scene().menu;return alike(now,wanted);},L"the menu stands at "+text(wanted)+L" "+when,8000);
+        now=menu.settle().menu;
+        GetWindowRect(menu.window,&window);
+        expect(EqualRect(&now,&window) && alike(now,wanted),L"the window is at "+text(window)+L" "+when);
+        RECT hidden{};
+        if (const HWND over=dialog(menu,STYLE_TABS)) GetWindowRect(over,&hidden);
+        for (const POINT at:{POINT{now.right-14,now.top+4},POINT{now.right-14,now.bottom-4}})
+            expect(PtInRect(&hidden,at) || colourShows(at,colour),L"the menu is not drawn at "+std::to_wstring(at.x)+L","+std::to_wstring(at.y)+L" "+when);
+        return now;
+    };
+    const auto pointer=[](POINT at,PCWSTR wanted,const wstring& what) {
+        input::move(at);
+        until([&] {
+            CURSORINFO now{};
+            now.cbSize=sizeof(now); // Windows clears it at each call.
+            return GetCursorInfo(&now) && now.hCursor==LoadCursorW(nullptr,wanted);
+        },L"the pointer shows "+what,5000);
+    };
+    const auto pull=[](POINT from,SIZE by,bool cancelled=false) {
+        input::Held held;
+        input::glide(from);
+        Sleep(60);
+        held.press();
+        input::glide({from.x+by.cx,from.y+by.cy},24);
+        if (cancelled) input::key(VK_ESCAPE);
+        held.release();
+    };
+    // The page of the layout, and the two lists that only count without the full screen.
+    const auto layoutPage=[&] {
+        const HWND settings=openSettings(menu);
+        nextTab(settings);
+        return settings;
+    };
+    HWND settings=layoutPage();
+    const auto usable=[&] {return IsWindowEnabled(GetDlgItem(settings,ACROSS_CTL)) && IsWindowEnabled(GetDlgItem(settings,DOWN_CTL));};
+    expect(!usable(),L"the place can be chosen for a menu that fills the screen");
+    tick(settings,FULL_SCREEN,false);
+    until(usable,L"the place can be chosen",5000);
+    scene=menu.settle();
+    RECT now=scene.menu;
+    const LONG left=scene.buttonKnown?scene.button.left:work.left;
+    say(L"   Start button "+(scene.buttonKnown?text(scene.button):wstring(L"not found"))+L", menu "+text(now));
+    expect(now.right-now.left<work.right-work.left && now.bottom-now.top<work.bottom-work.top,L"the menu still fills the work area");
+    stands({left,now.top,now.right,work.bottom},L"at first");
+    saveSettings(settings);
+    until([&] {return !menu.saved().style.fullScreen;},L"the setting is saved",8000);
+    // Held by the Start button and by the taskbar: the two other sides are free.
+    pointer({now.right-3,(now.top+now.bottom)/2},IDC_SIZEWE,L"that the right side can be pulled");
+    pointer({(now.left+now.right)/2,now.top+2},IDC_SIZENS,L"that the top can be pulled");
+    pointer({now.right-3,now.top+2},IDC_SIZENESW,L"that the corner can be pulled");
+    pointer({(now.left+now.right)/2,now.bottom-3},IDC_ARROW,L"that the bottom is held");
+    pointer({now.left+2,now.top+150},IDC_ARROW,L"that the left side is held");
+    const POINT corner{now.right-3,now.top+2};
+    pull(corner,{-90,70},true);
+    now=stands(now,L"once Escape has cancelled");
+    expect(!menu.saved().menuWidth && !menu.saved().menuHeight,L"a cancelled size was saved");
+    pull(corner,{-90,70});
+    now=stands({now.left,now.top+70,now.right-90,now.bottom},L"once its corner is pulled");
+    const int dpi=static_cast<int>(GetDpiForWindow(menu.window));
+    const auto kept=[&] {const auto saved=menu.saved();return std::abs(MulDiv(saved.menuWidth,dpi,96)-(now.right-now.left))<=2 && std::abs(MulDiv(saved.menuHeight,dpi,96)-(now.bottom-now.top))<=2;};
+    until(kept,L"the size is saved",8000);
+    scene=menu.settle();
+    for (const auto& tile:scene.tiles) expect(tile.r.left>=now.left,L"tile "+tile.id+L" is outside the menu");
+    menu.restart();
+    now=stands(now,L"after a restart");
+    // Past the corner of the screen: it fills all that it can, and is still not a full screen menu.
+    pull({now.right-3,now.top+2},{work.right+2-now.right,work.top-2-now.top});
+    now=stands({left,work.top,work.right,work.bottom},L"once pulled to the corner");
+    expect(!menu.saved().style.fullScreen,L"a menu pulled to the corner became a full screen menu");
+    pull({now.right-1,(now.top+now.bottom)/2},{-150,0});
+    now=stands({now.left,now.top,now.right-150,now.bottom},L"once its right side is pulled back");
+    pull({(now.left+now.right)/2,now.top},{0,120});
+    now=stands({now.left,now.top+120,now.right,now.bottom},L"once its top is pulled back");
+    // The other places, followed while they are chosen.
+    settings=layoutPage();
+    const LONG wide=now.right-now.left,high=now.bottom-now.top;
+    chooseEntry(GetDlgItem(settings,ACROSS_CTL),static_cast<int>(Across::Right));
+    stands({work.right-wide,work.bottom-high,work.right,work.bottom},L"on the right");
+    chooseEntry(GetDlgItem(settings,DOWN_CTL),static_cast<int>(Down::Top));
+    stands({work.right-wide,work.top,work.right,work.top+high},L"at the top");
+    chooseEntry(GetDlgItem(settings,ACROSS_CTL),static_cast<int>(Across::Left));
+    stands({work.left,work.top,work.left+wide,work.top+high},L"on the left");
+    chooseEntry(GetDlgItem(settings,ACROSS_CTL),static_cast<int>(Across::Center));
+    chooseEntry(GetDlgItem(settings,DOWN_CTL),static_cast<int>(Down::Center));
+    const LONG x=(work.left+work.right-wide)/2,y=(work.top+work.bottom-high)/2;
+    stands({x,y,x+wide,y+high},L"in the centre");
+    expect(IsWindowVisible(settings) && GetForegroundWindow()==settings,L"the menu came before its settings");
+    saveSettings(settings);
+    until([&] {const auto style=menu.saved().style;return style.across==Across::Center && style.down==Down::Center;},L"the place is saved",8000);
+    // Both sides of a centred menu move alike.
+    pull({x+wide-3,y+2},{-40,30});
+    now=stands({x+40,y+30,x+wide-40,y+high-30},L"once a corner of the centred menu is pulled");
+    // Hidden and shown again, then full screen again: its size is kept for later.
+    menu.front();
+    input::key(VK_ESCAPE);
+    until([&] {return !menu.scene().visible;},L"Escape hides the menu",8000);
+    menu.show();
+    stands(now,L"once shown again");
+    settings=layoutPage();
+    tick(settings,FULL_SCREEN,true);
+    stands(work,L"in full screen again");
+    saveSettings(settings);
+    until([&] {return menu.saved().style.fullScreen;},L"the full screen is saved",8000);
+    expect(kept(),L"the size was lost");
 }
 struct Case {const wchar_t* name;void (*run)();};
 const Case cases[]={
     {L"first-launch",firstLaunch},{L"fixture",fixtureShown},{L"reorder",reorderInGroup},{L"move-to-group",moveToGroup},
     {L"empty-place",emptyPlace},{L"folder",folder},{L"remove",removeTile},{L"search",search},{L"search-launch",searchLaunch},{L"typed-path",openTypedPath},
-    {L"launch",launchApplication},{L"settings",settingsTabs},{L"settings-effects",settingsEffects},{L"notifications",tileNotifications},{L"player",playerTile},{L"background",backgroundFollows},{L"background-blur",backgroundBlur},{L"menu-animation",menuAnimation},{L"dialog-texts",dialogTexts},
+    {L"launch",launchApplication},{L"settings",settingsTabs},{L"settings-effects",settingsEffects},{L"notifications",tileNotifications},{L"player",playerTile},{L"background",backgroundFollows},{L"background-blur",backgroundBlur},{L"menu-animation",menuAnimation},{L"menu-size",menuSize},{L"dialog-texts",dialogTexts},
     {L"wheel",wheelScroll},{L"scrolling",scrolling},{L"drag-past-screen",dragPastTheScreen},{L"tile-editor",tileEditor},
     {L"tile-size",tileSize},{L"tile-size-move",moveSizedTile},{L"tile-size-folder",sizeInFolder},
     {L"icon-picker",iconPicker},{L"reading-keeps-extensions",readingKeepsExtensions},{L"group-rename",renameGroup},{L"group-new",newGroup},{L"group-move",moveGroup},

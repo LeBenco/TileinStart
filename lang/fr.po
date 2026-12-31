@@ -40,6 +40,36 @@ msgstr "Général"
 msgid "Layout"
 msgstr "Disposition"
 
+msgid "Full screen menu"
+msgstr "Menu en plein écran"
+
+msgid "Otherwise, drag its edges to resize it."
+msgstr "Sinon, tirez ses bords pour le redimensionner."
+
+msgid "Horizontal position"
+msgstr "Position horizontale"
+
+msgid "Vertical position"
+msgstr "Position verticale"
+
+msgid "Left"
+msgstr "À gauche"
+
+msgid "Center"
+msgstr "Au centre"
+
+msgid "Right"
+msgstr "À droite"
+
+msgid "Aligned with the Start button"
+msgstr "Aligné sur le bouton Démarrer"
+
+msgid "Top"
+msgstr "En haut"
+
+msgid "Bottom"
+msgstr "En bas"
+
 msgid "Vertical scrolling"
 msgstr "Défilement vertical"
 

@@ -32,6 +32,12 @@ Placement is more flexible than in Windows 10. Drag a group by its heading to mo
 
 **Individual tile settings override the menu defaults.** For example, you can hide labels across the menu and show them only on selected tiles. The same goes for notifications and for what is playing. Right-click a tile and choose **Customize…**. A box that is neither checked nor empty follows the menu.
 
+### Size of the menu
+
+The menu fills the screen at first. Under **Layout**, clear **Full screen menu** to make it smaller, then drag its edges or corners. It can become as large as the screen or shrink to a corner of it.
+
+The menu stands above the taskbar and lines up with the Start button, like that of Windows 10. **Horizontal position** and **Vertical position** place it elsewhere. The edges that hold it in place do not move. A centered menu grows on both sides at once. If Windows does not tell where the Start button is, the menu goes to the left.
+
 ### Picture of a tile
 
 Right-click a tile, choose **Customize…** and double-click the preview to pick a picture or icon. Keep the source file in place. Tile in Start remembers its path.
