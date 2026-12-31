@@ -144,7 +144,7 @@ void Tile::tidy() {
     sections.erase(std::remove_if(sections.begin(),sections.end(),[](const Section& s){return s.count<=0;}),sections.end());
     if (sections.size()!=1) return;
     sections.front().position={};
-    if (sections.front().name.empty()) sections.clear();
+    if (untitled(sections.front().name)) sections.clear();
 }
 // Dropping onto a tile creates a folder in its place. An existing folder
 // receives the tile at the end.
@@ -228,7 +228,7 @@ void Layout::adopt(const vector<StartGroup>& list) {
     for (const auto& source:list) {
         // A group needs a name of its own to be saved and read again. Windows allows a group
         // without a name, and two groups with the same one.
-        const wstring base=source.name.empty()?L"New group":source.name;
+        const wstring base=source.name.empty()?noTitle:source.name;
         wstring name=base;
         for (int n=2;index(name)>=0;++n) name=base+L" "+std::to_wstring(n);
         groups.push_back(Group{name,{}});

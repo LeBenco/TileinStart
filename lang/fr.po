@@ -119,7 +119,7 @@ msgid "Press F5 to try again, or add a tile."
 msgstr "Réessayez avec F5 ou ajoutez une tuile."
 
 msgid "Enter a name that is not already in use."
-msgstr "Choisissez un nom non vide et unique."
+msgstr "Choisissez un nom qui n’est pas déjà utilisé."
 
 msgid "Start button unavailable"
 msgstr "Bouton Démarrer indisponible"
@@ -145,9 +145,6 @@ msgstr "Nouveautés"
 
 msgid "New group"
 msgstr "Nouveau groupe"
-
-msgid "Untitled"
-msgstr "Sans titre"
 
 #. Side bar
 msgid "Refresh pins"

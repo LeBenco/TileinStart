@@ -13,7 +13,7 @@ struct Block {
     int count=0;
     int savedColumn=0;
     bool shifted=false;
-    bool plain=false; // The only, unnamed group of a folder. It has no title.
+    bool plain=false; // The only group of a folder, without a title: no room is kept for one.
     vector<int> lines; // In the menu, how far each row reaches. In a folder, how many tiles start on it.
     vector<int> reach; // How far each row reaches, in places: empty places count, and tiles that span several.
     vector<int> places; // Where each tile sits, in reading order: row*across+column.
@@ -368,7 +368,7 @@ struct Board {
                     line=std::max(line,b.places[i]%across+b.spans[i].across);
                 }
             b.lines=inFolder?wrap(group.tiles,across):b.reach;
-            b.plain=inFolder && groups.size()==1 && group.name.empty();
+            b.plain=inFolder && groups.size()==1 && untitled(group.name);
             b.bounds.Width=static_cast<float>(cells(b))*step-4;
             b.bounds.Height=static_cast<float>(rows(b))*step+headerStep-spacingY;
             if (packed) {}

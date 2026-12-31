@@ -53,7 +53,7 @@ struct FolderGrid {
     // During a gesture, the held grid keeps its corner and gains some free space.
     FolderGrid(vector<Group> list,const reorder::Board& menu,const Gdiplus::PointF& icon,
                const FolderGrid* held=nullptr,const Gdiplus::SizeF& extra={})
-        : groups(std::move(list)),titled(held || groups.size()>1 || !groups.front().name.empty()),
+        : groups(std::move(list)),titled(held || groups.size()>1 || !untitled(groups.front().name)),
           board(groups,held?held->board.across:menu.across,held?held->board.step:menu.step,
                 {menu.viewport.Width-160,menu.viewport.Height-80}) {
         for (const auto& group:groups) count+=static_cast<int>(group.tiles.size());
@@ -106,7 +106,7 @@ struct FolderGrid {
         }
         return area;
     }
-    bool shows(int group) const {return groups.size()>1 || !groups[group].name.empty();}
+    bool shows(int group) const {return groups.size()>1 || !untitled(groups[group].name);}
     // Group and index of a tile counted from the start of the folder.
     std::pair<int,int> locate(int i) const {
         int group=0;

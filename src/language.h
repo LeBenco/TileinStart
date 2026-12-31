@@ -9,7 +9,7 @@ namespace tis {
 // a translation is returned unchanged. Results stay valid until the program ends.
 PCWSTR tr(PCWSTR text);
 wstring tr(PCWSTR text,const wstring& value); // {0} receives the value.
-// Default group names are stored in English and translated for display only.
+// Default group names are stored in English and translated for display only. Empty without a title.
 wstring groupTitle(const wstring& name);
 
 namespace language {

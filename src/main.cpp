@@ -525,10 +525,21 @@ struct TitleEdit : TextField {
         return name;
     }
     bool accepts(const wstring& name) const {
+        if (name.empty()) return true; // Any number of groups can go without a title.
         // A default name counts as taken in French and as displayed.
         for (int i=0;const auto* other=groupName(folder,i);++i)
             if (i!=group && (same(*other,name) || same(groupTitle(*other),name))) return false;
-        return !name.empty() || !folder.empty();
+        return true;
+    }
+    // What the group is called when it is left without a title.
+    wstring unseen() const {
+        wstring name=noTitle;
+        const auto taken=[&] {
+            for (int i=0;const auto* other=groupName(folder,i);++i) if (same(*other,name)) return true;
+            return false;
+        };
+        for (int n=2;taken();++n) name=noTitle+(L" "+to_wstring(n));
+        return name;
     }
 };
 std::unique_ptr<TitleEdit> editing;
@@ -545,6 +556,7 @@ void finishTitle(EndEdit how) {
     const auto folder=editing->folder;
     auto* stored=groupName(folder,editing->group);
     const bool changed=stored && how!=EndEdit::Cancel && valid && name!=groupTitle(*stored);
+    if (changed && name.empty()) name=editing->unseen();
     if (GetActiveWindow()==hwnd && GetFocus()==editing->field) SetFocus(hwnd);
     editing.reset();
     if (changed) {
@@ -646,7 +658,8 @@ void beginTitle(const Hit& hit) {
     r.X=start;
     editTitle({},hit.group,r);
 }
-// Shared by the menu and the open folder.
+// Shared by the menu and the open folder. A group without a title shows nothing there, even under
+// the mouse. Only the keyboard still shows where it is.
 void paintTitle(Graphics& g,const wstring& folder,int group,const wstring& name,const RectF& r,bool hot) {
     if (editing && editing->group==group && editing->folder==folder) {
         box(g,{r.X,r.Y,r.Width,32},panel,0);
@@ -659,7 +672,7 @@ void paintTitle(Graphics& g,const wstring& folder,int group,const wstring& name,
         SolidBrush highlight(Color(30,255,255,255));
         g.FillRectangle(&highlight,r);
     }
-    label(g,name.empty()?tr(L"Untitled"):groupTitle(name),{r.X,r.Y,r.Width-6,r.Height},15,name.empty()?dim:0xffffff);
+    label(g,groupTitle(name),{r.X,r.Y,r.Width-6,r.Height},15,0xffffff);
 }
 
 void finishAnimation() {
@@ -1177,7 +1190,7 @@ void drawCard(Graphics& g) {
             if (view.carries(group,i)!=carried) return;
             const auto lit=[&](const Hit& hit) {return hit.kind==kind && hit.child==item;};
             const bool hot=lit(hover) || lit(focus) || (carried && i>=0 && view.sourceIndex>=0);
-            if (i<0) paintTitle(g,view.id,group,owner.name,view.place(group,i),hot);
+            if (i<0) paintTitle(g,view.id,group,owner.name,view.place(group,i),hot && (!untitled(owner.name) || lit(focus)));
             else paintTile(g,owner.tiles[i],view.place(group,i),hot,spanOf(owner.tiles[i],view.grid.board.across));
         });
     };
@@ -1639,7 +1652,7 @@ void draw(Graphics& g,bool hasBackdrop=false) {
         if (!bounds.IntersectsWith(dirty)) return;
         const bool hot=moving?pressed.kind==TileHit:!gesture && (hover==hit || focus==hit);
         if (hit.kind==Heading) {
-            paintTitle(g,{},hit.group,group.name,r,hot);
+            paintTitle(g,{},hit.group,group.name,r,hot && (!untitled(group.name) || focus==hit));
         } else {
             paintTile(g,group.tiles[hit.index],r,hot,spanOf(group.tiles[hit.index],currentStyle().columns));
         }

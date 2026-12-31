@@ -73,6 +73,7 @@ wstring tr(PCWSTR text,const wstring& value) {
     return result;
 }
 wstring groupTitle(const wstring& name) {
+    if (untitled(name)) return {};
     for (auto known:{N_(L"Pinned"),N_(L"New")}) if (name==known) return tr(known);
     constexpr auto created=N_(L"New group");
     if (!starts(name,created)) return name;

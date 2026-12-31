@@ -55,8 +55,12 @@ struct GroupPosition {
     }
 };
 // A group inside a folder: the next tiles of the folder, in order.
+// Every group has a name of its own, by which it is found and saved. Without a title, it has one
+// that nobody can type: the spaces before a title are removed.
+constexpr wchar_t noTitle[]=L" Untitled"; // A number may follow.
+inline bool untitled(const wstring& name) {return name.empty() || name.rfind(noTitle,0)==0;}
 struct Section {
-    wstring name; // One section may be unnamed.
+    wstring name; // One section may have an empty name. It has no title.
     int count=0;
     GroupPosition position{};
 };
@@ -82,7 +86,7 @@ struct Tile {
     bool newRow=false; // In a folder, starts a row even if the previous one has room.
     int skip=0;        // In a group of the menu, empty places left before this tile.
     vector<Tile> children{}; // Two or more tiles. Folders are never nested.
-    vector<Section> sections{}; // Empty while the folder is a single unnamed group.
+    vector<Section> sections{}; // Empty while the folder is a single group without a title.
     bool folder() const {return !children.empty();}
     bool widget() const {return app.id.rfind(widgetPrefix,0)==0;}
     void tidy(); // Drops empty sections, and a last one that says nothing.

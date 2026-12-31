@@ -60,7 +60,8 @@ void checkTranslations() {
     assert(wstring(tr(L"Cancel"))==L"Abandonner" && wstring(tr(L"Save"))==L"Enregistrer");
     assert(tr(L"Windows could not perform this action. Code {0}.",L"5")==L"Windows n’a pas pu exécuter cette action. Code 5.");
     assert(groupTitle(L"New")==L"Nouveautés" && groupTitle(L"New group 12")==L"Nouveau groupe 12" &&
-           groupTitle(L"New group photo")==L"New group photo" && groupTitle(L"Cancel")==L"Cancel");
+           groupTitle(L"New group photo")==L"New group photo" && groupTitle(L"Cancel")==L"Cancel" &&
+           groupTitle(L"").empty() && groupTitle(noTitle).empty() && groupTitle(L"Untitled")==L"Untitled");
     select(L"pt-PT");
     assert(wstring(tr(L"Cancel"))==L"Cancelar" && wstring(tr(L"Save"))==L"Save");
     // The texts of the program are in English: English needs no file.
@@ -486,16 +487,17 @@ int main() {
         four.adopt({wide});
         assert(ids(four.groups[0].tiles)==L"w1+0 w2+2 ");
         // Windows allows a group without a name and two groups with the same one. The layout does not:
-        // each gets a name of its own, and the saved file reads back.
+        // each gets a name of its own, that does not show for a group without one, and the saved file reads back.
         Layout named;
         named.adopt({StartGroup{L"",{tile(L"n1",0,0)}},StartGroup{L"Games",{tile(L"n2",0,0)}},StartGroup{L"",{tile(L"n3",0,0)}},StartGroup{L"Games",{tile(L"n4",0,0)}}});
-        assert(named.groups.size()==4 && named.groups[0].name==L"New group" && named.groups[1].name==L"Games");
-        assert(named.groups[2].name==L"New group 2" && named.groups[3].name==L"Games 2");
+        assert(named.groups.size()==4 && untitled(named.groups[0].name) && named.groups[1].name==L"Games");
+        assert(untitled(named.groups[2].name) && named.groups[3].name==L"Games 2");
         const auto names=fs::temp_directory_path()/(L"tis-test-names-"+std::to_wstring(GetCurrentProcessId())+L".json");
         named.save(names);
         const auto again=Layout::load(names);
         fs::remove(names);
         assert(again.groups.size()==4 && again.groups[3].name==L"Games 2" && again.groups[3].tiles[0].app.id==L"n4");
+        assert(untitled(again.groups[0].name) && untitled(again.groups[2].name) && again.groups[2].tiles[0].app.id==L"n3");
         // The sizes of Windows: a large tile takes two places each way, and the tiles beside and
         // under it keep their places. Windows row 3 of places is reached by no tile: no room.
         const auto sizes=[](const vector<Tile>& tiles) {wstring s; for (const auto& t:tiles) s+=std::to_wstring(t.width)+L"x"+std::to_wstring(t.height)+L" "; return s;};

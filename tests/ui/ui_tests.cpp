@@ -1517,7 +1517,7 @@ void sizeInFolder() {
     for (const auto& a:children) for (const auto& b:children) expect(&a==&b || !overlap(a.r,b.r),L"tiles "+a.id+L" and "+b.id+L" overlap in the folder");
 }
 // A click on the title of a group edits it. Enter keeps the new name, a name already taken is
-// refused, and Escape keeps the old one without closing the menu.
+// refused, and Escape keeps the old one without closing the menu. Several groups can go without one.
 void renameGroup() {
     const auto layout=fixture();
     Menu menu(&layout);
@@ -1541,6 +1541,23 @@ void renameGroup() {
     scene=menu.settle();
     expect(scene.visible,L"Escape closed the menu with the edit");
     expect(scene.group(L"Gamma").index==0 && menu.saved().groups[0].name==L"Gamma" && menu.saved().groups[1].name==L"Beta",L"a refused name changed the groups");
+    const auto retitle=[&](int index,const wchar_t* name) {
+        input::click(centre(menu.settle().groups.at(index).r));
+        until([&] {return menu.scene().editing;},L"a click where a title stands edits it",8000);
+        input::key(VK_DELETE); // All of the text is selected.
+        if (*name) input::type(name);
+        input::key(VK_RETURN);
+        until([&] {return !menu.scene().editing;},L"Enter ends the edit, with or without a name",8000);
+    };
+    retitle(0,L"");
+    retitle(1,L"");
+    auto saved=menu.saved();
+    expect(saved.groups.size()==2 && untitled(saved.groups[0].name) && untitled(saved.groups[1].name),L"the two groups still have a title");
+    menu.settle();
+    screenshot(results/L"group-untitled.png"); // The mouse is still where the second title was.
+    retitle(1,L"Beta");
+    saved=menu.saved();
+    expect(untitled(saved.groups[0].name) && saved.groups[1].name==L"Beta",L"a group without a title did not get one again");
 }
 // A tile dropped in an empty column starts a group of its own there.
 void newGroup() {

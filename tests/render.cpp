@@ -1857,6 +1857,39 @@ static void checkFolderGestures() {
     SetWindowTextW(editing->field,L"Games");
     finishTitle(EndEdit::Accept);
     assert(!editing && folderOpen() && saved()[1].name==L"Games" && folderView->grid.groups[1].name==L"Games");
+    // Neither group needs a title. Nothing shows in its place under the mouse, but the keyboard is seen there.
+    const auto retitle=[&](PCWSTR title) {
+        click(heading());
+        assert(editing && editing->text()==groupTitle(saved()[1].name));
+        SetWindowTextW(editing->field,title);
+        finishTitle(EndEdit::Accept);
+        assert(!editing && folderOpen() && saved().size()==2 && groupTitle(saved()[1].name)==title);
+    };
+    const auto shown=[&] {
+        Bitmap frame(static_cast<int>(width),static_cast<int>(height),PixelFormat32bppPARGB);
+        {Graphics g(&frame);draw(g);}
+        vector<ARGB> pixels;
+        Color c;
+        const int left=static_cast<int>(heading().X)-20,middle=static_cast<int>(heading().Y)+5;
+        for (int x=0;x<90;++x) {
+            assert(frame.GetPixel(left+x,middle,&c)==Ok);
+            pixels.push_back(c.GetValue());
+        }
+        return pixels;
+    };
+    const auto one=[](const vector<ARGB>& pixels) {return std::count(pixels.begin(),pixels.end(),pixels.front())==static_cast<std::ptrdiff_t>(pixels.size());};
+    hover=focus={};
+    assert(!one(shown()));
+    retitle(L"");
+    hover=focus={};
+    const auto bare=shown();
+    hover=folderHit(Heading,1);
+    assert(untitled(saved()[0].name) && untitled(saved()[1].name) && one(bare) && shown()==bare);
+    hover={};
+    focus=folderHit(Heading,1);
+    assert(shown()!=bare);
+    focus={};
+    retitle(L"Games");
     spot=folderView->grid.heading(0).X>0?PointF{folderView->grid.heading(0).X+20,cell(0).Y+folderView->grid.board.step+30}:PointF{};
     drag(heading(),spot);
     assert(folderView->lifted && folderView->sourceIndex<0);
