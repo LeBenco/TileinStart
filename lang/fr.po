@@ -191,6 +191,9 @@ msgstr "Personnaliser la tuile…"
 msgid "Add a widget"
 msgstr "Ajouter un widget"
 
+msgid "Find more widgets…"
+msgstr "Trouver d’autres widgets…"
+
 msgid "Customize widget"
 msgstr "Personnaliser le widget"
 
@@ -519,6 +522,9 @@ msgstr "Windows bloque l’accès aux notifications. <a>Ouvrir les paramètres d
 
 msgid "Show what is playing"
 msgstr "Afficher la lecture en cours"
+
+msgid "Widgets: right-click an empty place in the menu. <a>Find more widgets</a>"
+msgstr "Widgets : clic droit sur un espace vide du menu. <a>Trouver d’autres widgets</a>"
 
 msgid "Menu background"
 msgstr "Arrière-plan du menu"

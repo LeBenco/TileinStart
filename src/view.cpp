@@ -634,7 +634,7 @@ struct StyleEditor {
     Picture logo{};
     wil::unique_hfont nameFont{};
     bool looked=false; // For a new version, since the settings opened.
-    static constexpr int about=5; // The index of the last tab.
+    static constexpr int live=3,about=5; // The index of the tab of the live tiles, and of the last one.
 
     // The resource lays the settings of each tab one band below those of the previous tab. Every
     // control moves up to the page and remembers its tab. What stands under the tabs stays.
@@ -661,7 +661,12 @@ struct StyleEditor {
         showTab(0);
     }
     void showTab(int tab) {
-        for (const auto& page:pages) ShowWindow(page.first,page.second==tab?SW_SHOWNA:SW_HIDE);
+        // Nothing is said of widgets where Windows offers none.
+        const bool offered=tab==live && widgets::available();
+        for (const auto& [control,own]:pages) {
+            const int id=GetDlgCtrlID(control);
+            ShowWindow(control,own==tab && (offered || (id!=WIDGETS_LINE && id!=WIDGETS_NOTE))?SW_SHOWNA:SW_HIDE);
+        }
         // The tab says whether this version is the last one: it asks once.
         if (tab==about && !std::exchange(looked,true) && update::state().step!=update::Step::Available) update::check();
     }
@@ -859,6 +864,10 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         const auto note=reinterpret_cast<const NMHDR*>(lp);
         if ((note->idFrom==LICENSE_LINK || note->idFrom==SOURCE_LINK) && (note->code==NM_CLICK || note->code==NM_RETURN)) {
             StyleEditor::open(h,wstring(update::repository)+(note->idFrom==LICENSE_LINK?L"/blob/main/LICENSE":L""));
+            return TRUE;
+        }
+        if (note->idFrom==WIDGETS_NOTE && (note->code==NM_CLICK || note->code==NM_RETURN)) {
+            StyleEditor::open(h,widgets::store);
             return TRUE;
         }
         if (note->idFrom!=STYLE_TABS || note->code!=TCN_SELCHANGE) return FALSE;

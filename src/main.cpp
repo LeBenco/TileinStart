@@ -2094,7 +2094,7 @@ void run(App app) {
     });
 }
 // "Widget" is the first one offered. The others follow it.
-enum Action { Edit=1, Remove, Reload, Customize, Open, Dissolve, Clear, Widget };
+enum Action { Edit=1, Remove, Reload, Customize, Open, Dissolve, Clear, MoreWidgets, Widget };
 // Of a folder or of a widget. That of an application comes from the Shell.
 int tileMenu(const Tile& tile,const RectF& area,bool mouse) {
     POINT point{static_cast<LONG>((area.X+20)*dpi),static_cast<LONG>((area.Y+area.Height/2)*dpi)};
@@ -2127,6 +2127,8 @@ void listWidgets() {
         AppendMenuW(widgetList,layout.find(app.id)?MF_CHECKED|MF_GRAYED:MF_STRING,Widget+offeredWidgets.size(),name.c_str());
         offeredWidgets.push_back(app);
     }
+    if (!offeredWidgets.empty()) AppendMenuW(widgetList,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(widgetList,MF_STRING,MoreWidgets,tr(L"Find more widgets…"));
 }
 int backgroundMenu(const POINT& point) {
     HMENU menu=CreatePopupMenu();
@@ -2480,7 +2482,10 @@ void emptyMenu() {
     const int id=backgroundMenu(point);
     busy=false;
     if (id>=Widget) addWidget(offeredWidgets.at(static_cast<size_t>(id)-Widget),{static_cast<float>(inside.x)/dpi,static_cast<float>(inside.y)/dpi});
-    else action({},id);
+    else if (id==MoreWidgets) {
+        hideMenu();
+        ShellExecuteW(hwnd,L"open",widgets::store,nullptr,nullptr,SW_SHOWNORMAL);
+    } else action({},id);
 }
 
 // Pass a snapshot. A modal Shell menu can dispatch a refresh or destroy either list.

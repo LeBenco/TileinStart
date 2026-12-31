@@ -143,6 +143,9 @@ BEGIN
  CONTROL "",NOTIFICATIONS_NOTE,"SysLink",0,10,947,314,20
  CONTROL "", -1, "STATIC", SS_ETCHEDHORZ,10,972,314,1
  CONTROL "Show what is playing",PLAYING_STYLE,"BUTTON",BS_AUTOCHECKBOX | WS_TABSTOP,10,981,314,10
+ // Only where Windows offers widgets.
+ CONTROL "",WIDGETS_LINE,"STATIC",SS_ETCHEDHORZ,10,1000,314,1
+ CONTROL "Widgets: right-click an empty place in the menu. <a>Find more widgets</a>",WIDGETS_NOTE,"SysLink",WS_TABSTOP,10,1009,314,20
 
  // Background
  LTEXT "Menu background",-1,10,1230,150,11

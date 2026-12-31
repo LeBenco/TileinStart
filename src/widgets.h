@@ -7,6 +7,9 @@
 // offered and their tiles only show their names, as happens before Windows 11, without the widget
 // service, or when this program is not installed as a package.
 namespace tis::widgets {
+// The page of the Microsoft Store with the applications that have widgets, by the link that the
+// help of Windows gives.
+constexpr wchar_t store[]=L"https://go.microsoft.com/fwlink/?linkid=2226240";
 // A widget that an application of this computer offers.
 struct Offer {
     wstring id,name;
