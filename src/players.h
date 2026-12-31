@@ -23,7 +23,7 @@ using Tracks=vector<std::shared_ptr<const Track>>;
 // what is played has changed.
 void watch(HWND window,UINT message);
 // While the menu is open. Windows 10 does not tell of a player that starts in the meantime: it is
-// found the next time.
+// found within the first second, or else the next time.
 void follow();
 void rest(bool forget=false); // Nothing is followed any more. What was last read stays, unless it is to be forgotten.
 void press(const wstring& player,Button);

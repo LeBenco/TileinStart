@@ -1811,16 +1811,14 @@ void playerTile() {
     shows(L"Second",true,L"the other button goes to the next track");
     player.reset();
     shows(nullptr,false,L"the tile is an ordinary one once the player has ended");
+    // A player that comes just after the menu has opened, as one that waits until its own window is
+    // no longer the active one. Windows 10 does not tell of it.
+    PostMessageW(menu.window,WM_APP+10,0,0);
+    until([&] {return !menu.scene().visible;},L"the menu hides",8000);
+    PostMessageW(menu.window,WM_APP+10,0,0);
+    until([&] {return menu.scene().visible;},L"the menu shows itself again");
+    Sleep(300);
     player=std::make_unique<Player>(files.first);
-    wchar_t build[16]{};
-    DWORD size=sizeof(build);
-    RegGetValueW(HKEY_LOCAL_MACHINE,L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",L"CurrentBuildNumber",RRF_RT_REG_SZ,nullptr,build,&size);
-    if (_wtoi(build)<22000) {
-        // Windows 10 does not tell of it before the menu opens again.
-        PostMessageW(menu.window,WM_APP+10,0,0);
-        until([&] {return !menu.scene().visible;},L"the menu hides",8000);
-        menu.show();
-    }
     shows(L"First",true,L"the tile shows a player that has started");
     choose(false);
     shows(nullptr,false,L"no player shows once the settings do not want it");

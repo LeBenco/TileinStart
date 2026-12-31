@@ -48,7 +48,7 @@ Notifications are read on your PC each time the menu opens. They are neither sto
 
 The tile of a music or video player can show what it plays: the cover, and on tiles at least two places wide the title, the artist and two buttons to pause or go to the next track. The menu stays open when you use them. This is off by default. Under **Tiles**, check **Show what is playing**. Point to a smaller tile to read the title.
 
-It works with any player that Windows shows in its own media controls. What is playing is read on your PC while the menu is open. It is neither stored nor sent. On Windows 10, a player that starts while the menu is open appears the next time you open it.
+It works with any player that Windows shows in its own media controls. What is playing is read on your PC while the menu is open. It is neither stored nor sent. On Windows 10, a player that starts while the menu is already open appears the next time you open it.
 
 ### Widgets
 

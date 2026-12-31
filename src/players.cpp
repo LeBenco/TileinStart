@@ -2,6 +2,7 @@
 #include "waiting.h"
 #include <roapi.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.Metadata.h>
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <atomic>
@@ -14,6 +15,7 @@ using Manager=winrt::Windows::Media::Control::GlobalSystemMediaTransportControls
 using Session=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession;
 using Status=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 constexpr std::uint64_t largestCover=8ull*1024*1024;
+constexpr ULONGLONG lateComers=1000; // Milliseconds.
 
 struct Demand {
     bool open=false,forget=false;
@@ -147,14 +149,30 @@ private:
     Tracks tracks;
 };
 
+// Windows 11 tells of the players that come while it is listened to.
+bool announces() {
+    try {return winrt::Windows::Foundation::Metadata::ApiInformation::IsApiContractPresent(L"Windows.Foundation.UniversalApiContract",14);}
+    catch (const winrt::hresult_error&) {return false;}
+}
 void work() {
     const auto apartment=RoInitialize(RO_INIT_MULTITHREADED);
     {
         Follower follower;
         const HANDLE events[]={stopping.get(),wake.get(),changed.get()};
+        // Windows 10 only gives the players that it had when it was asked. Some, such as WACUP, come
+        // when their window is no longer the active one: the menu that opens is what brings them.
+        // Windows is then asked once more, after they have had the time to do it.
+        const bool tells=announces();
+        bool open=false;
+        ULONGLONG again=0; // When to ask once more, or 0.
+        const auto patience=[&] {
+            const auto time=GetTickCount64();
+            return !again?INFINITE:again>time?static_cast<DWORD>(again-time):0;
+        };
         for (;;) {
-            const auto which=WaitForMultipleObjects(ARRAYSIZE(events),events,FALSE,INFINITE);
-            if (which!=WAIT_OBJECT_0+1 && which!=WAIT_OBJECT_0+2) break;
+            const auto which=WaitForMultipleObjects(ARRAYSIZE(events),events,FALSE,patience());
+            const bool late=which==WAIT_TIMEOUT;
+            if (!late && which!=WAIT_OBJECT_0+1 && which!=WAIT_OBJECT_0+2) break;
             Demand now;
             {
                 const std::lock_guard lock(gate);
@@ -167,8 +185,14 @@ void work() {
             // Whatever Windows answers, the program goes on, without players.
             try {
                 for (const auto& [player,button]:now.presses) follower.press(player,button);
-                if (!now.open) {follower.leave();continue;}
-                if (!follower.read()) continue;
+                const bool opening=now.open && !open;
+                open=now.open;
+                if (!open || late) {
+                    follower.leave();
+                    again=0;
+                }
+                if (opening && !tells) again=GetTickCount64()+lateComers;
+                if (!open || !follower.read()) continue;
                 {
                     const std::lock_guard lock(gate);
                     published=follower.played();
