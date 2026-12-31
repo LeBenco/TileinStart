@@ -2167,10 +2167,38 @@ static void checkPlayers() {
     noticed.count=1;
     noticed.latest={{1,1,L"Message",{}}};
     assert(TileTip::text(layout.style,tiles[0],noticed)==L"A, 1 notification\nFirst – Artist\nMessage");
+    // The tooltip follows the track under a pointer that stays still, and goes with it.
+    hwnd=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,300,300,nullptr,nullptr,nullptr,nullptr);
+    const auto point=[] {
+        const Hit pointed{TileHit,0,0,{0,0,124,124}};
+        tileTip.track(pointed,{hwnd,WM_MOUSEMOVE,0,0,0,{}});
+        hover=pointed;
+    };
+    const auto told=[] {
+        wchar_t text[200]{};
+        auto tool=tileTip.tool;
+        tool.lpszText=text;
+        SendMessageW(tileTip.window,TTM_GETTEXTW,ARRAYSIZE(text),reinterpret_cast<LPARAM>(&tool));
+        return wstring(text);
+    };
+    point();
+    assert(told()==L"A\nFirst – Artist");
+    heard={played(L"A",L"Next",true)};
+    sortPlayers();
+    assert(told()==L"A\nNext – Artist");
+    hover={};
+    heard={played(L"A",L"Last",true)};
+    sortPlayers();
+    assert(told().empty());
+    point();
+    assert(told()==L"A\nLast – Artist");
     // Nothing is kept once the settings do not want it.
     layout.style.playing=false;
     readPlayers();
-    assert(heard.empty() && tracks.empty());
+    assert(heard.empty() && tracks.empty() && told().empty());
+    hover={};
+    DestroyWindow(hwnd); // With its tooltip.
+    hwnd=tileTip.window=nullptr;
     layout={};
 
     // The buttons: none on a tile of one place across, and only those that the player has.

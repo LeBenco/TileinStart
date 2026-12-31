@@ -218,6 +218,16 @@ struct TileTip {
         SendMessageW(window,TTM_DELTOOLW,0,reinterpret_cast<LPARAM>(&tool));
         name.clear();
     }
+    // What the tile says can change under a pointer that stays still.
+    void refresh() {
+        if (name.empty()) return;
+        auto caption=hover.kind==TileHit?text(currentStyle(),tileOf(hover),noticeOf(tileOf(hover))):wstring();
+        if (caption.empty()) return clear();
+        if (caption==name) return;
+        name=std::move(caption);
+        tool.lpszText=name.data();
+        SendMessageW(window,TTM_UPDATETIPTEXTW,0,reinterpret_cast<LPARAM>(&tool));
+    }
     void track(const Hit& hit,MSG msg) {
         if (!(hover==hit)) clear();
         if (hit.kind!=TileHit) return;
@@ -1943,6 +1953,7 @@ int wantedNotifications() {
 void repaintTiles() {
     if (gesture) {gesture->sprites.clear();gesture->hoveredTile.reset();}
     if (folderOpen()) folderView->frame.reset();
+    tileTip.refresh();
     forgetFrame();
     redraw();
 }
