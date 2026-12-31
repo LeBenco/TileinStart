@@ -87,5 +87,6 @@ bool editTile(HWND,Tile&,const Appearance&,PreviewTile,const Picture& contents={
 HWND editAppearance(const Appearance&,bool active,const StyleActions&);
 void showAbout(HWND settings);  // Selects the last tab of the settings.
 void showUpdate(HWND settings); // Shows there how the search for a new version stands.
+void showWidgets(HWND settings); // Shows there whether there are widgets to add.
 void centerEdit(HWND field);
 }

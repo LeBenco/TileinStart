@@ -1193,7 +1193,7 @@ void launchApplication() {
 }
 // The settings have six tabs, each with its own controls, and save a box ticked on the third
 // one and on the last. A test profile never looks for a new version. It has no widgets either, as
-// it is not installed: the tab of the live tiles does not mention them.
+// it is not installed: the tab of the live tiles says so.
 void settingsTabs() {
     const auto layout=fixture();
     Menu menu(&layout);
@@ -1208,7 +1208,8 @@ void settingsTabs() {
     until([&] {return shown()==4;},L"the third tab shows the settings of the tiles alone",8000);
     nextTab(settings);
     until([&] {return shown()==16 && IsWindowVisible(GetDlgItem(settings,NOTIFICATIONS_CTL));},L"the fourth tab shows what tiles can show of their applications alone",8000);
-    expect(!IsWindowVisible(GetDlgItem(settings,WIDGETS_LINE)) && !IsWindowVisible(GetDlgItem(settings,WIDGETS_NOTE)),L"the settings mention widgets although there are none");
+    const HWND widgets=GetDlgItem(settings,WIDGETS_NOTE);
+    expect(IsWindowVisible(widgets) && textOf(widgets).find(L'\n')!=wstring::npos,L"the settings do not say why there is no widget");
     nextTab(settings);
     until([&] {return shown()==8;},L"the fifth tab shows the background settings alone",8000);
     nextTab(settings);

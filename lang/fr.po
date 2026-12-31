@@ -529,6 +529,12 @@ msgstr "Si un lecteur audio affiche le morceau en cours dans Windows, sa tuile p
 msgid "To add a widget, right-click an empty place in the menu. <a>Find more widgets in the Microsoft Store</a>"
 msgstr "Un widget s’ajoute par un clic droit sur un espace vide du menu. <a>Trouver d’autres widgets sur le Microsoft Store</a>"
 
+msgid "No widget is installed on this computer."
+msgstr "Aucun widget n’est installé sur cet ordinateur."
+
+msgid "Only the installed version of Tile in Start can show widgets."
+msgstr "Seule la version installée de Tile in Start peut afficher des widgets."
+
 msgid "Menu background"
 msgstr "Arrière-plan du menu"
 

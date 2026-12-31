@@ -25,7 +25,7 @@ struct Choice {
 
 // All of these are called from the interface thread. Windows is only called from another one,
 // which starts the first time that something is asked. It posts the message to the window when
-// the cards have changed.
+// the cards or the widgets offered have changed.
 void watch(HWND window,UINT message);
 // While the menu is open: the widgets of its tiles. Those of the former tiles are given back to
 // Windows. Their changes are followed until the menu closes.

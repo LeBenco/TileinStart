@@ -658,15 +658,11 @@ struct StyleEditor {
             SetWindowPos(control,nullptr,r.left,r.top-tab*band.bottom,0,0,SWP_NOZORDER|SWP_NOSIZE|SWP_NOACTIVATE);
             pages.emplace_back(control,tab);
         }
-        showTab(0);
+        showTab(h,0);
     }
-    void showTab(int tab) {
-        // Nothing is said of widgets where Windows offers none.
-        const bool offered=tab==live && widgets::available();
-        for (const auto& [control,own]:pages) {
-            const int id=GetDlgCtrlID(control);
-            ShowWindow(control,own==tab && (offered || (id!=WIDGETS_LINE && id!=WIDGETS_NOTE))?SW_SHOWNA:SW_HIDE);
-        }
+    void showTab(HWND h,int tab) {
+        for (const auto& [control,own]:pages) ShowWindow(control,own==tab?SW_SHOWNA:SW_HIDE);
+        showWidgets(h);
         // The tab says whether this version is the last one: it asks once.
         if (tab==about && !std::exchange(looked,true) && update::state().step!=update::Step::Available) update::check();
     }
@@ -717,6 +713,16 @@ struct StyleEditor {
         // A button that is turned off keeps the keyboard and lets none of the keys through.
         if (!idle && GetFocus()==button) SendMessageW(h,WM_NEXTDLGCTL,0,FALSE);
         EnableWindow(button,idle);
+    }
+    static void showWidgets(HWND h) {
+        if (TabCtrl_GetCurSel(GetDlgItem(h,STYLE_TABS))!=live) return;
+        wstring text=tr(L"To add a widget, right-click an empty place in the menu. <a>Find more widgets in the Microsoft Store</a>");
+        // Without a package, Windows does not say which ones are installed.
+        if (!update::packaged()) text+=wstring(L"\n")+tr(L"Only the installed version of Tile in Start can show widgets.");
+        else if (!widgets::available()) text+=wstring(L"\n")+tr(L"No widget is installed on this computer.");
+        wchar_t shown[512]{};
+        GetDlgItemTextW(h,WIDGETS_NOTE,shown,ARRAYSIZE(shown));
+        if (text!=shown) SetDlgItemTextW(h,WIDGETS_NOTE,text.c_str());
     }
     static void open(HWND h,const wstring& address) {ShellExecuteW(h,L"open",address.c_str(),nullptr,nullptr,SW_SHOWNORMAL);}
     void updateAction(HWND h) const {
@@ -871,7 +877,7 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             return TRUE;
         }
         if (note->idFrom!=STYLE_TABS || note->code!=TCN_SELCHANGE) return FALSE;
-        e->showTab(TabCtrl_GetCurSel(note->hwndFrom));
+        e->showTab(h,TabCtrl_GetCurSel(note->hwndFrom));
         return TRUE;
     }
     auto& a=e->copy;
@@ -885,8 +891,11 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         if (result!=ColorField::Capture::Skip) return TRUE;
     }
     if (m==WM_ACTIVATE) {
-        // The user may come back from the setting of Windows.
-        if (LOWORD(wp)!=WA_INACTIVE) e->showAccess(h);
+        // The user may come back from the setting of Windows, or from the Microsoft Store.
+        if (LOWORD(wp)!=WA_INACTIVE) {
+            e->showAccess(h);
+            StyleEditor::showWidgets(h);
+        }
         return FALSE;
     }
     if (m==WM_DRAWITEM && wp==LOGO && lp) {
@@ -1388,9 +1397,10 @@ HWND editAppearance(const Appearance& a,bool active,const StyleActions& actions)
 }
 void showAbout(HWND settings) {
     TabCtrl_SetCurSel(GetDlgItem(settings,STYLE_TABS),StyleEditor::about);
-    reinterpret_cast<StyleEditor*>(GetWindowLongPtrW(settings,DWLP_USER))->showTab(StyleEditor::about);
+    reinterpret_cast<StyleEditor*>(GetWindowLongPtrW(settings,DWLP_USER))->showTab(settings,StyleEditor::about);
 }
 void showUpdate(HWND settings) {StyleEditor::showUpdate(settings);}
+void showWidgets(HWND settings) {StyleEditor::showWidgets(settings);}
 bool editTile(HWND parent,Tile& t,const Appearance& a,PreviewTile preview,const Picture& contents) {
     Editor data{t,{},a,preview,contents};
     int index=0;

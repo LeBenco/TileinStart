@@ -350,11 +350,15 @@ void work() {
                 vector<Offer> found;
                 try {found=readOffers();}
                 catch (const winrt::hresult_error& error) {trace(L"widget-offers\t"+std::to_wstring(error.code()));}
+                bool changed=false;
                 {
                     const std::lock_guard lock(gate);
+                    changed=!listed.is_signaled() || !std::equal(offered.begin(),offered.end(),found.begin(),found.end(),
+                        [](const Offer& a,const Offer& b) {return a.id==b.id && a.name==b.name;});
                     offered=std::move(found);
                 }
                 listed.SetEvent();
+                if (changed) PostMessageW(watcher,notice,0,0);
             }
             // Whatever Windows answers, the program goes on, without widgets.
             try {

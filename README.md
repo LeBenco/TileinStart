@@ -56,7 +56,7 @@ On Windows 11, the menu can show widgets: weather, stocks, sports and others tha
 
 Move a widget like any other tile. It cannot go in a folder. Right-click it to remove it, or choose **Customize…** to set its size and background. It takes at least two places across, and its height selects a small, medium or large widget. Click it to open the page it links to.
 
-Widgets need the installed version of Tile in Start and the Windows widget service. Otherwise **Add a widget** does not appear. Buttons and fields in a widget are left out. Each widget decides when its own data changes. A widget shows only its name until its data arrives.
+Widgets need the installed version of Tile in Start and the Windows widget service. Otherwise **Add a widget** does not appear, and the **Live tiles** settings say why. Buttons and fields in a widget are left out. Each widget decides when its own data changes. A widget shows only its name until its data arrives.
 
 Microsoft does not document how other programs can show widgets, so a Windows update may break this feature. Widgets get their data from their own apps. Tile in Start only downloads the pictures they refer to, while the menu is open.
 

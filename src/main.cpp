@@ -2887,6 +2887,7 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         return 0;
     case widgetsRead:
         widgets::take();
+        if (settings) showWidgets(settings);
         repaintTiles();
         // The editor of a tile shows it too.
         if (tilePreview) RedrawWindow(GetLastActivePopup(hwnd),nullptr,nullptr,static_cast<UINT>(RDW_INVALIDATE)|static_cast<UINT>(RDW_ALLCHILDREN));
