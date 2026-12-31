@@ -514,8 +514,8 @@ msgstr "Nombre"
 msgid "Count and messages"
 msgstr "Nombre et messages"
 
-msgid "A tile shows the notifications of its app. They are read on this PC, and are neither stored nor sent."
-msgstr "Une tuile affiche les notifications de son application. Elles sont lues sur ce PC, sans être ni enregistrées ni envoyées."
+msgid "If an app has notifications, Tile in Start can show how many there are."
+msgstr "Si une application génère des notifications, leur décompte peut être affiché dans Tile in Start."
 
 msgid "Windows blocks access to notifications. <a>Open the Windows settings</a>"
 msgstr "Windows bloque l’accès aux notifications. <a>Ouvrir les paramètres de Windows</a>"
@@ -523,8 +523,8 @@ msgstr "Windows bloque l’accès aux notifications. <a>Ouvrir les paramètres d
 msgid "Show what is playing"
 msgstr "Afficher la lecture en cours"
 
-msgid "The tile of a music or video player shows the cover and, if it is wide enough, the title and playback buttons."
-msgstr "La tuile d’un lecteur audio ou vidéo affiche la pochette et, si elle est assez large, le titre et des boutons de lecture."
+msgid "If an audio player shows the current track in Windows, its tile can show it too."
+msgstr "Si un lecteur audio affiche le morceau en cours dans Windows, sa tuile peut l’afficher."
 
 msgid "To add a widget, right-click an empty place in the menu. <a>Find more widgets in the Microsoft Store</a>"
 msgstr "Un widget s’ajoute par un clic droit sur un espace vide du menu. <a>Trouver d’autres widgets sur le Microsoft Store</a>"

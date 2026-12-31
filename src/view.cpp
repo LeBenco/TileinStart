@@ -783,7 +783,7 @@ struct StyleEditor {
         ComboBox_SetCurSel(cb,static_cast<int>(copy.animation));
     }
     void showAccess(HWND h) const {
-        tis::showAccess(h,copy.notifications,tr(L"A tile shows the notifications of its app. They are read on this PC, and are neither stored nor sent."),
+        tis::showAccess(h,copy.notifications,tr(L"If an app has notifications, Tile in Start can show how many there are."),
                         tr(L"Windows blocks access to notifications. <a>Open the Windows settings</a>"));
     }
     void load(HWND h) {
