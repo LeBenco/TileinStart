@@ -34,7 +34,7 @@ Placement is more flexible than in Windows 10. Drag a group by its heading to mo
 
 ### Size of the menu
 
-The menu fills the screen at first. Under **Layout**, clear **Full screen menu** to make it smaller, then drag its edges or corners. It can become as large as the screen or shrink to a corner of it.
+The menu fills the screen at first. Under **Layout**, clear **Full screen menu** to make it smaller, then drag its edges or corners. It can become as large as the screen or shrink to a corner of it. On Windows 11, it has the rounded corners of the other windows.
 
 The menu stands above the taskbar and lines up with the Start button, like that of Windows 10. **Horizontal position** and **Vertical position** place it elsewhere. The edges that hold it in place do not move. A centered menu grows on both sides at once. If Windows does not tell where the Start button is, the menu goes to the left.
 

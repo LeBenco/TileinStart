@@ -909,14 +909,12 @@ Picture folderContents(const Tile& folder) {
 
 // A side or a corner of the menu that the mouse holds. Windows can resize a window, but moves it
 // and shows what it paints at different instants: the picture behind would jump. Meanwhile a
-// still window as large as the work area stands in for the menu, and only the part of it that
-// shows changes.
+// layered window stands in for the menu: it takes its place, its size and its picture at once.
 struct Pull {
     WPARAM side;
     POINT start;
     RECT from;
     HWND stand=nullptr; // From the first movement on.
-    RECT shown{};       // The part of it that shows.
     Images tiles{};     // Each tile, painted once.
     int steps=0;
     double longest=0;
@@ -1780,9 +1778,7 @@ void paintRegion(HDC dc,const RECT& client,const RECT& area) {
 void paint() {
     PAINTSTRUCT ps;
     auto dc=BeginPaint(hwnd,&ps);
-    RECT client;
-    GetClientRect(hwnd,&client);
-    paintRegion(dc,client,ps.rcPaint);
+    paintRegion(dc,{0,0,menuHome.right-menuHome.left,menuHome.bottom-menuHome.top},ps.rcPaint); // Even if a slide has it smaller.
     EndPaint(hwnd,&ps);
     if (diagnostic && IsWindowVisible(hwnd)) {
         static bool first=true,empty=true;
@@ -1833,32 +1829,41 @@ RECT uncovered(int distance) {
     OffsetRect(&part,-moved.left,-moved.top);
     return part;
 }
-// Only that part of the window shows, or all of it without a region, which then belongs to Windows.
-void cutWindow(HWND window,HRGN seen) {
-    if (!SetWindowRgn(window,seen,FALSE) && seen) DeleteObject(seen);
+// Windows 11 rounds the corners of the windows that let it, where it rounds any. Windows 10 knows
+// nothing of it, and refuses.
+bool corners(HWND window,bool rounded) {
+    constexpr DWORD cornerPreference=33; // DWMWA_WINDOW_CORNER_PREFERENCE: this SDK does not name it yet.
+    const int preference=rounded?2:1;    // DWMWCP_ROUND, DWMWCP_DONOTROUND
+    return SUCCEEDED(DwmSetWindowAttribute(window,cornerPreference,&preference,sizeof(preference)));
+}
+// Only that part of the menu shows, or all of it without a region, which then belongs to Windows.
+// Never both cut and rounded: the frame and the shadow would keep the size of the whole.
+void cutMenu(HRGN seen) {
+    if (seen) corners(hwnd,false);
+    if (!SetWindowRgn(hwnd,seen,FALSE) && seen) DeleteObject(seen);
+    if (!seen) corners(hwnd,!currentStyle().fullScreen);
 }
 // Stands the menu that far from its place. Windows moves the picture of the menu that it already
 // has; only the strip that comes into view is drawn, from the picture the menu keeps of itself
 // when it can.
 void slide(int distance) {
     if (distance==slid) return;
-    const auto cut=[distance] {
-        const RECT part=uncovered(distance);
-        cutWindow(hwnd,distance?CreateRectRgnIndirect(&part):nullptr);
+    const RECT now=uncovered(distance),before=uncovered(slid);
+    const auto cut=[&] {cutMenu(distance?CreateRectRgnIndirect(&now):nullptr);};
+    const auto move=[distance](SIZE size,UINT flags) {
+        SetWindowPos(hwnd,nullptr,menuHome.left+taskbarStep.x*distance,menuHome.top+taskbarStep.y*distance,size.cx,size.cy,SWP_NOZORDER|SWP_NOACTIVATE|flags);
     };
-    const auto move=[distance] {
-        SetWindowPos(hwnd,nullptr,menuHome.left+taskbarStep.x*distance,menuHome.top+taskbarStep.y*distance,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
-    };
+    // A menu that Windows may round gets smaller instead: it comes to the same with the taskbar
+    // below, the only place it has on Windows 11, or on the right. Windows sizes a window one
+    // picture after it moves it, so that the strip comes a little late: elsewhere, it is cut.
+    if (!currentStyle().fullScreen && taskbarStep.x>=0 && taskbarStep.y>=0 && corners(hwnd,true)) move({now.right,now.bottom},0);
     // Never over the taskbar, even between the two calls: toward it, the cut comes first.
-    if (distance>slid) {cut();move();}
-    else {
-        move();cut();
-        RECT strip{};
-        const RECT now=uncovered(distance),before=uncovered(slid);
-        if (SubtractRect(&strip,&now,&before)) {
-            InvalidateRect(hwnd,&strip,FALSE);
-            UpdateWindow(hwnd);
-        }
+    else if (distance>slid) {cut();move({},SWP_NOSIZE);}
+    else {move({},SWP_NOSIZE);cut();}
+    RECT strip{};
+    if (distance<slid && SubtractRect(&strip,&now,&before)) {
+        InvalidateRect(hwnd,&strip,FALSE);
+        UpdateWindow(hwnd);
     }
     slid=distance;
 }
@@ -1954,7 +1959,7 @@ void resize(const RECT& place) {
 }
 void takePlace(UINT flags=0) {
     slid=0;
-    cutWindow(hwnd,nullptr);
+    cutMenu(nullptr);
     // Once open, it stays behind the settings.
     if (fade.open) flags|=SWP_NOZORDER;
     SetWindowPos(hwnd,HWND_TOPMOST,menuHome.left,menuHome.top,menuHome.right-menuHome.left,menuHome.bottom-menuHome.top,SWP_NOACTIVATE|flags);
@@ -1985,7 +1990,11 @@ void position() {
 void follow() {
     if (!fade.open || pull) return;
     const auto place=menuPlace();
-    if (EqualRect(&place,&menuHome)) return;
+    if (EqualRect(&place,&menuHome)) {
+        // A menu pulled to the whole work area may still become a full screen one.
+        if (!slid) cutMenu(nullptr);
+        return;
+    }
     position();
     redraw();
 }
@@ -2029,29 +2038,20 @@ RECT pulledTo(RECT menu,WPARAM side,const POINT& by,const RECT& work,const Appea
     return menu;
 }
 // Paints the menu aside, then shows it in the window that stands in for it.
-void showPull() {
+bool showPull() {
     const auto before=Clock::now();
     const RECT all{0,0,menuHome.right-menuHome.left,menuHome.bottom-menuHome.top};
-    RECT part=menuHome;
-    OffsetRect(&part,-workArea.left,-workArea.top);
-    HDC dc=GetDC(hwnd);
+    const HDC dc=GetDC(hwnd);
     const Surface frame(dc,all.right,all.bottom);
     ReleaseDC(hwnd,dc);
-    if (!frame.previous) return;
+    if (!frame.previous) return false;
     paintRegion(frame.dc,all,all);
-    // What is new is painted before what is gone is cut.
-    const HRGN both=CreateRectRgnIndirect(&part),former=CreateRectRgnIndirect(&pull->shown);
-    CombineRgn(both,both,former,RGN_OR);
-    DeleteObject(former);
-    cutWindow(pull->stand,both);
-    dc=GetDC(pull->stand);
-    BitBlt(dc,part.left,part.top,all.right,all.bottom,frame.dc,0,0,SRCCOPY);
-    GdiFlush();
-    ReleaseDC(pull->stand,dc);
-    cutWindow(pull->stand,CreateRectRgnIndirect(&part));
-    pull->shown=part;
+    POINT place{menuHome.left,menuHome.top},from{};
+    SIZE size{all.right,all.bottom};
+    if (!UpdateLayeredWindow(pull->stand,nullptr,&place,&size,frame.dc,&from,0,nullptr,ULW_OPAQUE)) return false;
     ++pull->steps;
     pull->longest=std::max(pull->longest,millis(before));
+    return true;
 }
 void beginPull() {
     clearBoard();
@@ -2064,24 +2064,19 @@ void beginPull() {
         wc.lpszClassName=L"TileinStart.Pull";
         return RegisterClassExW(&wc);
     }();
-    const HWND window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT,MAKEINTATOM(type),L"",WS_POPUP,
-        workArea.left,workArea.top,workArea.right-workArea.left,workArea.bottom-workArea.top,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
-    if (!window) return;
-    // Square corners on Windows 11, as those of the menu. This SDK does not name them yet.
-    constexpr DWORD cornerPreference=33; // DWMWA_WINDOW_CORNER_PREFERENCE
-    constexpr int square=1;              // DWMWCP_DONOTROUND
-    DwmSetWindowAttribute(window,cornerPreference,&square,sizeof(square));
-    pull->stand=window;
-    pull->shown=menuHome;
-    OffsetRect(&pull->shown,-workArea.left,-workArea.top);
+    pull->stand=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT,MAKEINTATOM(type),L"",WS_POPUP,
+        0,0,0,0,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!pull->stand) return;
+    corners(pull->stand,true);
     // Painted before it is seen, and right above the menu: the settings stay in front.
-    SetLayeredWindowAttributes(window,0,0,LWA_ALPHA);
-    SetWindowPos(window,GetWindow(hwnd,GW_HWNDPREV),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
-    showPull();
-    SetLayeredWindowAttributes(window,0,255,LWA_ALPHA);
+    if (!showPull()) {
+        DestroyWindow(std::exchange(pull->stand,nullptr));
+        return;
+    }
+    SetWindowPos(pull->stand,GetWindow(hwnd,GW_HWNDPREV),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
     DwmFlush();
     // The menu is seen no more, but keeps the mouse and the keyboard.
-    cutWindow(hwnd,CreateRectRgn(0,0,0,0));
+    cutMenu(CreateRectRgn(0,0,0,0));
 }
 // To that point of the menu, whose own window has not moved.
 void movePull(POINT p) {
@@ -3506,8 +3501,6 @@ int application(HINSTANCE instance, PCWSTR args) {
     hwnd=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,windowClass,L"Tile in Start",WS_POPUP|WS_CLIPCHILDREN,
                          0,0,1,1,nullptr,nullptr,instance,nullptr);
     if (!hwnd) return 7;
-    int rounded=1;
-    DwmSetWindowAttribute(hwnd,33,&rounded,sizeof(rounded));
     cancel=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     readingWanted=CreateEventW(nullptr,FALSE,FALSE,nullptr);
     watchDesktop();

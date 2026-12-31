@@ -8,6 +8,7 @@
 #include "../../src/platform.h"
 #include "../../src/menu.h"
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <propkey.h>
@@ -2258,10 +2259,32 @@ std::vector<Glimpse> watch(HWND window,const std::function<bool(const Glimpse&)>
         SwitchToThread();
     }
 }
+// Whether Windows rounds the corners of a window that lets it: never on Windows 10, and not always
+// on Windows 11. Seen on a small window put over the menu, at a place of that colour. "asked" says
+// whether Windows can be asked for it.
+bool windowsRounds(POINT over,unsigned colour,bool* asked=nullptr) {
+    const HWND sample=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"STATIC",L"",WS_POPUP|SS_BLACKRECT,over.x,over.y,60,60,nullptr,nullptr,nullptr,nullptr);
+    expect(sample!=nullptr,L"no window to see how Windows draws corners");
+    constexpr int round=2; // DWMWCP_ROUND
+    const HRESULT known=DwmSetWindowAttribute(sample,33,&round,sizeof(round)); // DWMWA_WINDOW_CORNER_PREFERENCE
+    if (asked) *asked=SUCCEEDED(known);
+    ShowWindow(sample,SW_SHOWNOACTIVATE);
+    UpdateWindow(sample);
+    const COLORREF own=GetSysColor(COLOR_WINDOWFRAME);
+    const unsigned inside=RGB(GetBValue(own),GetGValue(own),GetRValue(own));
+    expect(inside!=colour,L"the colours of the menu and of the window are the same");
+    until([&] {return colourShows({over.x+30,over.y+30},inside);},L"the window that shows how Windows draws corners",5000);
+    const bool rounded=!colourShows(over,inside);
+    DestroyWindow(sample);
+    until([&] {return colourShows({over.x+30,over.y+30},colour);},L"the menu shows again",5000);
+    return rounded;
+}
 // The animations of the menu, chosen in a list of the settings. A menu that fades becomes
 // translucent on its way and stays where it is. A menu that slides goes a short way toward the
 // taskbar, opaque, never over the taskbar, and what comes into view is drawn. The third does
-// both. Whichever it is, the open menu stands whole on the work area, as it was before.
+// both. Whichever it is, the open menu stands whole on the work area, as it was before. One that
+// does not fill the screen gets smaller at the taskbar instead of being cut where Windows may
+// round its corners, which it only does for a whole window.
 void menuAnimation() {
     BOOL animated=FALSE;
     expect(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animated,0) && animated,
@@ -2277,6 +2300,9 @@ void menuAnimation() {
     screen.cbSize=sizeof(screen);
     expect(SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0) && GetMonitorInfoW(MonitorFromRect(&work,MONITOR_DEFAULTTOPRIMARY),&screen),
            L"Windows does not say where the taskbar is");
+    RECT home=work;
+    bool shorter=false;
+    int line=0; // Windows draws one along the edges of a window that it rounds.
     // A step toward the taskbar: where the work area stops short of the screen.
     const RECT& all=screen.rcMonitor;
     const POINT step=work.bottom<all.bottom?POINT{0,1}:work.top>all.top?POINT{0,-1}:work.left>all.left?POINT{-1,0}:work.right<all.right?POINT{1,0}:POINT{0,1};
@@ -2284,29 +2310,32 @@ void menuAnimation() {
     // A point of the menu that deep from its edge on that side, far from the tiles: what a slide
     // cuts off and brings back into view is there.
     const auto edge=[&](int depth) {
-        return POINT{step.x?(step.x>0?work.right-depth:work.left+depth-1):work.left+(work.right-work.left)*7/10,
-                     step.y?(step.y>0?work.bottom-depth:work.top+depth-1):work.top+(work.bottom-work.top)*7/10};
+        return POINT{step.x?(step.x>0?home.right-depth:home.left+depth-1):home.left+(home.right-home.left)*7/10,
+                     step.y?(step.y>0?home.bottom-depth:home.top+depth-1):home.top+(home.bottom-home.top)*7/10};
     };
-    const auto away=[&](const Glimpse& g) {return (g.window.left-work.left)*step.x+(g.window.top-work.top)*step.y;};
-    const auto inPlace=[&](const Glimpse& g) {return EqualRect(&g.window,&work)!=FALSE && !g.cut;};
+    const auto away=[&](const Glimpse& g) {return (g.window.left-home.left)*step.x+(g.window.top-home.top)*step.y;};
+    const auto inPlace=[&](const Glimpse& g) {return EqualRect(&g.window,&home)!=FALSE && !g.cut;};
     const auto check=[&](const std::vector<Glimpse>& seen,Animation kind,bool coming,const wstring& when) {
         int furthest=0,translucent=0,last=-1,passing=0;
         double longest=0;
         wstring ways;
         for (const auto& g:seen) {
             const int way=away(g);
-            expect(g.window.right-g.window.left==work.right-work.left && g.window.bottom-g.window.top==work.bottom-work.top,L"the menu changes its size "+when);
-            expect(g.window.left-work.left==way*step.x && g.window.top-work.top==way*step.y && way>=0 && way<=travel,
-                   L"the menu is not on its way to the taskbar "+when+L": "+std::to_wstring(g.window.left)+L","+std::to_wstring(g.window.top));
+            RECT wanted=home;
+            OffsetRect(&wanted,way*step.x,way*step.y);
+            if (shorter) IntersectRect(&wanted,&wanted,&work);
+            expect(EqualRect(&g.window,&wanted) && way>=0 && way<=travel && !(shorter && g.cut),
+                   L"the menu is not on its way to the taskbar "+when+L": "+std::to_wstring(g.window.left)+L","+std::to_wstring(g.window.top)+L","+
+                   std::to_wstring(g.window.right)+L","+std::to_wstring(g.window.bottom)+(g.cut?L", cut":L""));
             if (!g.visible) continue; // It is put back in its place once hidden: see the last state.
             // While Windows moves a window or cuts it, another program can find it between two
             // states for a few microseconds. What lasts is what the screen shows: a step of the
             // animation lasts ten milliseconds or more.
-            if (way && g.lasted>=2) expect(g.cut && g.seen.left>=work.left && g.seen.top>=work.top && g.seen.right<=work.right && g.seen.bottom<=work.bottom,
+            if (way && g.lasted>=2 && !shorter) expect(g.cut && g.seen.left>=work.left && g.seen.top>=work.top && g.seen.right<=work.right && g.seen.bottom<=work.bottom,
                             L"the sliding menu covers the taskbar "+when+L": "+std::to_wstring(way)+L" from its place, "+
                             (g.cut?L"shown down to "+std::to_wstring(g.seen.bottom)+L" and right to "+std::to_wstring(g.seen.right):wstring(L"whole"))+
                             L", opacity "+std::to_wstring(g.alpha)+L", for "+std::to_wstring(g.lasted)+L" ms");
-            if (way && !g.cut) {
+            if (way && !g.cut && !shorter) {
                 ++passing;
                 longest=std::max(longest,g.lasted);
             }
@@ -2332,7 +2361,7 @@ void menuAnimation() {
         check(coming,kind,true,L"coming, "+name);
         // Nothing draws the menu again once it is in place: what the slide brought into view
         // shows as it was drawn on the way.
-        for (const int depth:{1,4,travel/4,travel/2,travel-2,travel+8})
+        for (const int depth:{1+line,4,travel/4,travel/2,travel-2,travel+8})
             expect(colourShows(edge(depth),colour),L"the menu is not drawn "+std::to_wstring(depth)+L" from its edge once it has come, "+name);
         const auto after=menu.settle();
         expect(EqualRect(&after.menu,&before.menu) && EqualRect(&after.need(A1).r,&before.need(A1).r) && EqualRect(&after.need(B2).r,&before.need(B2).r),
@@ -2351,10 +2380,21 @@ void menuAnimation() {
     cycle(Animation::Slide,L"slide");
     animate(Animation::FadeAndSlide);
     cycle(Animation::FadeAndSlide,L"fade and slide");
+    const HWND settings=openSettings(menu);
+    nextTab(settings);
+    tick(settings,FULL_SCREEN,false);
+    saveSettings(settings);
+    until([&] {return !menu.saved().style.fullScreen;},L"the size is saved",8000);
+    menu.show();
+    home=menu.settle().menu;
+    bool asked=false;
+    line=windowsRounds(edge(80),colour,&asked)?1:0;
+    shorter=asked && step.x>=0 && step.y>=0;
+    cycle(Animation::FadeAndSlide,L"fade and slide, not in full screen");
 }
 // A menu that does not fill the screen: the settings give it its place, and its free sides and
 // corners are pulled with the mouse, up to the whole work area. It keeps its size from one start
-// to the next.
+// to the next. Its corners are rounded where Windows rounds those of the others.
 void menuSize() {
     constexpr unsigned colour=0x206080;
     auto layout=fixture();
@@ -2369,6 +2409,10 @@ void menuSize() {
     const auto alike=[](const RECT& a,const RECT& b) {
         return std::abs(a.left-b.left)<=2 && std::abs(a.top-b.top)<=2 && std::abs(a.right-b.right)<=2 && std::abs(a.bottom-b.bottom)<=2;
     };
+    const bool rounds=windowsRounds({work.left+(work.right-work.left)*7/10,work.bottom-80},colour);
+    say(rounds?L"   Windows rounds the corners":L"   Windows leaves the corners square");
+    bool full=true;
+    const auto cornerDrawn=[&](POINT at) {return colourShows(at,colour)==(full || !rounds);};
     // The window is where the menu says it is, and is drawn up to its edges, except where its
     // settings hide it.
     const auto stands=[&](const RECT& wanted,const wstring& when) {
@@ -2381,6 +2425,8 @@ void menuSize() {
         if (const HWND over=dialog(menu,STYLE_TABS)) GetWindowRect(over,&hidden);
         for (const POINT at:{POINT{now.right-14,now.top+4},POINT{now.right-14,now.bottom-4}})
             expect(PtInRect(&hidden,at) || colourShows(at,colour),L"the menu is not drawn at "+std::to_wstring(at.x)+L","+std::to_wstring(at.y)+L" "+when);
+        for (const POINT at:{POINT{now.right-1,now.top},POINT{now.right-1,now.bottom-1}})
+            until([&] {return PtInRect(&hidden,at) || cornerDrawn(at);},wstring(L"the menu has ")+(full || !rounds?L"square":L"rounded")+L" corners "+when,3000);
         return now;
     };
     const auto pointer=[](POINT at,PCWSTR wanted,const wstring& what) {
@@ -2391,12 +2437,13 @@ void menuSize() {
             return GetCursorInfo(&now) && now.hCursor==LoadCursorW(nullptr,wanted);
         },L"the pointer shows "+what,5000);
     };
-    const auto pull=[](POINT from,SIZE by,bool cancelled=false) {
+    const auto pull=[](POINT from,SIZE by,bool cancelled=false,const std::function<void()>& during={}) {
         input::Held held;
         input::glide(from);
         Sleep(60);
         held.press();
         input::glide({from.x+by.cx,from.y+by.cy},24);
+        if (during) during();
         if (cancelled) input::key(VK_ESCAPE);
         held.release();
     };
@@ -2410,6 +2457,7 @@ void menuSize() {
     const auto usable=[&] {return IsWindowEnabled(GetDlgItem(settings,ACROSS_CTL)) && IsWindowEnabled(GetDlgItem(settings,DOWN_CTL));};
     expect(!usable(),L"the place can be chosen for a menu that fills the screen");
     tick(settings,FULL_SCREEN,false);
+    full=false;
     until(usable,L"the place can be chosen",5000);
     scene=menu.settle();
     RECT now=scene.menu;
@@ -2429,7 +2477,11 @@ void menuSize() {
     pull(corner,{-90,70},true);
     now=stands(now,L"once Escape has cancelled");
     expect(!menu.saved().menuWidth && !menu.saved().menuHeight,L"a cancelled size was saved");
-    pull(corner,{-90,70});
+    // What stands in for the menu meanwhile looks the same, and nothing shows where the menu was.
+    pull(corner,{-90,70},false,[&] {
+        const POINT at{now.right-91,now.top+70};
+        until([&] {return colourShows({at.x-13,at.y+4},colour) && cornerDrawn(at) && !colourShows({now.right-14,now.top+4},colour);},L"the corner that is pulled is drawn",3000);
+    });
     now=stands({now.left,now.top+70,now.right-90,now.bottom},L"once its corner is pulled");
     const int dpi=static_cast<int>(GetDpiForWindow(menu.window));
     const auto kept=[&] {const auto saved=menu.saved();return std::abs(MulDiv(saved.menuWidth,dpi,96)-(now.right-now.left))<=2 && std::abs(MulDiv(saved.menuHeight,dpi,96)-(now.bottom-now.top))<=2;};
@@ -2473,6 +2525,7 @@ void menuSize() {
     stands(now,L"once shown again");
     settings=layoutPage();
     tick(settings,FULL_SCREEN,true);
+    full=true;
     stands(work,L"in full screen again");
     saveSettings(settings);
     until([&] {return menu.saved().style.fullScreen;},L"the full screen is saved",8000);
