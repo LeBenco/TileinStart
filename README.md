@@ -44,6 +44,12 @@ Right-click a tile and choose **Clear notifications** to remove them, from the n
 
 Notifications are read on your PC each time the menu opens. They are neither stored nor sent.
 
+### What is playing
+
+The tile of a music or video player can show what it plays: the cover, and on tiles at least two places wide the title, the artist and two buttons to pause or go to the next track. The menu stays open when you use them. This is off by default. Under **Tiles**, check **Show what is playing**. Point to a smaller tile to read the title.
+
+It works with any player that Windows shows in its own media controls. What is playing is read on your PC while the menu is open. It is neither stored nor sent. On Windows 10, a player that starts while the menu is open appears the next time you open it.
+
 ### Widgets
 
 On Windows 11, the menu can show widgets: weather, stocks, sports and others that your apps offer. Right-click an empty place in the menu, choose **Add a widget** and pick one. It becomes a tile where you clicked. A check mark shows the ones you already have.

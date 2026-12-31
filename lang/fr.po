@@ -514,6 +514,9 @@ msgstr "Les notifications sont lues sur ce PC, sans être ni enregistrées ni en
 msgid "Windows blocks access to notifications. <a>Open the Windows settings</a>"
 msgstr "Windows bloque l’accès aux notifications. <a>Ouvrir les paramètres de Windows</a>"
 
+msgid "Show what is playing"
+msgstr "Afficher la lecture en cours"
+
 msgid "Menu background"
 msgstr "Arrière-plan du menu"
 

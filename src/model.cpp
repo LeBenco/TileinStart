@@ -434,6 +434,7 @@ void Layout::save(const fs::path& path) const {
     num(options,L"animation",static_cast<int>(style.animation));
     options.SetNamedValue(L"updates",JsonValue::CreateBooleanValue(style.updates));
     num(options,L"notifications",style.notifications);
+    options.SetNamedValue(L"playing",JsonValue::CreateBooleanValue(style.playing));
     if (!style.language.empty()) put(options,L"language",style.language);
     options.SetNamedValue(L"wallpaper",JsonValue::CreateBooleanValue(style.wallpaper));
     options.SetNamedValue(L"trim",JsonValue::CreateBooleanValue(style.trim));
@@ -493,6 +494,7 @@ Layout Layout::load(const fs::path& path) {
         if (o.HasKey(L"language")) a.language=str(o,L"language");
         a.updates=o.HasKey(L"updates") && o.GetNamedBoolean(L"updates");
         if (o.HasKey(L"notifications")) a.notifications=n(L"notifications",NoNotifications,ReadNotifications);
+        a.playing=o.HasKey(L"playing") && o.GetNamedBoolean(L"playing");
     }
     layout.initialized=root.GetNamedBoolean(L"initialized");
     for (auto s : root.GetNamedArray(L"previous")) layout.previous.insert(s.GetString().c_str());

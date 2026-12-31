@@ -1,6 +1,7 @@
 #pragma once
 #include "platform.h"
 #include "notifications.h"
+#include "players.h"
 #include "widgets.h"
 
 namespace tis {
@@ -45,12 +46,17 @@ inline bool replacesPlate(const Appearance& style,const Tile& tile) {
 inline int notificationMode(const Appearance& style,const Tile& tile) {
     return tile.notifications==UseGlobal?style.notifications:tile.notifications;
 }
-// What a tile shows of the notifications of its application.
+// What a tile shows of its application: its notifications, and what it plays.
 struct Notice {
     int count=0;
     unsigned color=0; // Behind their number.
     vector<notifications::Message> latest{}; // Three at most, the last one first. None when only their number is wanted.
+    std::shared_ptr<const players::Track> track{}; // Nothing when it is not a player, or plays nothing.
+    players::Button pointed=players::Button::None; // Under the mouse.
 };
+// Where that button stands on the tile of a player. Empty when the tile does not have it: a tile
+// of one place across has none.
+RectF playerButton(const players::Track&,const RectF& tile,Span size,players::Button);
 // The widget that a tile shows. The height of the tile gives the size of the widget.
 std::optional<widgets::Choice> widgetOf(const Appearance&,const Tile&,Span size);
 // The contents of that widget, once Windows has given them. The tile shows its name without them.

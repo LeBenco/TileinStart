@@ -10,6 +10,7 @@
 #include "language.h"
 #include "update.h"
 #include "notifications.h"
+#include "players.h"
 #include "signin.h"
 #include "crash.h"
 #include <wrl/client.h>
@@ -146,6 +147,7 @@ struct Hit {
     int group=-1,index=-1;
     RectF rect{};
     int child=-1; // Tile inside the open folder at group and index.
+    players::Button button=players::Button::None; // Of a player, on its tile. The tile is the same whatever the button.
     bool operator==(const Hit& other) const {
         return kind==other.kind && group==other.group && index==other.index && child==other.child;
     }
@@ -162,13 +164,18 @@ PointF down;
 // The notifications of the applications, by their identifier, the last one first.
 notifications::Reading received;
 std::map<wstring,vector<notifications::Message>,Insensitive> messages;
+// What the players play, and the same by the identifier of their application.
+players::Tracks heard;
+std::map<wstring,std::shared_ptr<const players::Track>,Insensitive> tracks;
 Notice noticeOf(const Tile& tile) {
     Notice notice;
     notice.color=received.accent;
     // A folder adds up what its tiles show.
     for (const auto& child:tile.children) notice.count+=noticeOf(child).count;
+    if (tile.folder()) return notice;
+    if (const auto track=tracks.find(tile.app.id);track!=tracks.end()) notice.track=track->second;
     const int mode=notificationMode(currentStyle(),tile);
-    if (tile.folder() || mode==NoNotifications) return notice;
+    if (mode==NoNotifications) return notice;
     const auto found=messages.find(tile.app.id);
     if (found==messages.end()) return notice;
     const auto& all=found->second;
@@ -184,23 +191,25 @@ struct TileTip {
     TOOLINFOW tool{};
     wstring name;
 
-    // The name when the tile does not show it, or else its notifications: how many, then the last
-    // ones, whatever the size of the tile.
+    // The name when the tile does not show it, or else what it plays and its notifications: how
+    // many, then the last ones, whatever the size of the tile.
     static wstring text(const Appearance& style,const Tile& tile,const Notice& notice={}) {
-        if (!notice.count && !tile.widget() && showsLabel(style,tile)) return {};
+        if (!notice.count && !notice.track && !tile.widget() && showsLabel(style,tile)) return {};
         wstring lines=tile.folder()?tile.title:tile.app.name;
-        if (!notice.count) return lines;
-        if (!lines.empty()) lines+=L", ";
-        lines+=notice.count==1?tr(L"1 notification"):tr(L"{0} notifications",to_wstring(notice.count));
-        for (const auto& message:notice.latest) {
-            auto line=message.title;
-            if (!line.empty() && !message.body.empty()) line+=L" – ";
-            line+=message.body;
-            if (line.empty()) continue;
+        if (notice.count) {
+            if (!lines.empty()) lines+=L", ";
+            lines+=notice.count==1?tr(L"1 notification"):tr(L"{0} notifications",to_wstring(notice.count));
+        }
+        const auto add=[&](wstring line,const wstring& more) {
+            if (!line.empty() && !more.empty()) line+=L" – ";
+            line+=more;
+            if (line.empty()) return;
             constexpr size_t longest=160;
             if (line.size()>longest) line=line.substr(0,longest-1)+L"…";
             lines+=L"\n"+line;
-        }
+        };
+        if (notice.track) add(notice.track->title,notice.track->artist);
+        for (const auto& message:notice.latest) add(message.title,message.body);
         return lines;
     }
     void clear() {
@@ -305,7 +314,7 @@ void followWallpaper() {
 // The settings of the desktop are in the registry whoever changes them: Windows is asked to say
 // when they change. It says so once: the main thread, which lasts as long as the program, asks
 // again each time. Nothing is looked at in between.
-constexpr UINT desktopChanged=WM_APP+26,updateChanged=WM_APP+27,updateNotice=WM_APP+28,notificationsRead=WM_APP+29,widgetsRead=WM_APP+30;
+constexpr UINT desktopChanged=WM_APP+26,updateChanged=WM_APP+27,updateNotice=WM_APP+28,notificationsRead=WM_APP+29,widgetsRead=WM_APP+30,playersRead=WM_APP+31;
 HKEY desktopKey=nullptr;
 HANDLE desktopEvent=nullptr,desktopWait=nullptr;
 void CALLBACK desktopSignal(void*,BOOLEAN) {PostMessageW(hwnd,desktopChanged,0,0);}
@@ -661,7 +670,7 @@ void invalidateHot(const Hit& hit) {
 }
 
 void setHover(const Hit& hit) {
-    if (hover==hit) return;
+    if (hover==hit && hover.button==hit.button) return;
     invalidateHot(hover);
     invalidateHot(focus);
     focus={};
@@ -795,10 +804,19 @@ void endGesture(bool commit,bool animateBack) {
 void interruptGesture() {
     if (pressed.kind!=Nothing || gesture) endGesture(false,false);
 }
+// A tile under the mouse, with the button of its player when the mouse is on one.
+Hit aimed(Hit hit,const PointF& p,int across) {
+    if (hit.kind!=TileHit) return hit;
+    const auto& tile=tileOf(hit);
+    if (const auto track=noticeOf(tile).track)
+        for (const auto button:{players::Button::Toggle,players::Button::Next})
+            if (playerButton(*track,hit.rect,spanOf(tile,across),button).Contains(p)) hit.button=button;
+    return hit;
+}
 Hit at(PointF p) {
     for (auto& hit : hits) {
         if (hit.group>=0 && (p.Y<head || p.Y>=height-foot || (sideways>0 && p.X<rail))) continue;
-        if (hit.rect.Contains(p)) return hit;
+        if (hit.rect.Contains(p)) return aimed(hit,p,currentStyle().columns);
     }
     return {};
 }
@@ -874,17 +892,23 @@ struct TilePreview { Tile tile; Picture image; };
 std::optional<TilePreview> tilePreview;
 // "size" gives the places the rectangle spans.
 void paintTile(Graphics& g,const Tile& t,RectF r,bool hot,Span size={}) {
+    // The mouse and the keyboard never light two tiles at once: a button under the mouse belongs to the lit one.
+    const auto noticeOn=[hot](const Tile& tile) {
+        auto notice=noticeOf(tile);
+        if (hot) notice.pointed=hover.button;
+        return notice;
+    };
     if (tilePreview && tilePreview->tile.app.id==t.app.id) {
-        drawTile(g,currentStyle(),tilePreview->tile,tilePreview->image,r,hot,false,size,TilePart::Whole,noticeOf(tilePreview->tile),
+        drawTile(g,currentStyle(),tilePreview->tile,tilePreview->image,r,hot,false,size,TilePart::Whole,noticeOn(tilePreview->tile),
                  cardOf(currentStyle(),tilePreview->tile,size).get());
         return;
     }
-    auto render=[&t,size](Graphics& canvas,RectF rect,bool highlight,TilePart part=TilePart::Whole) {
+    auto render=[&t,size,&noticeOn](Graphics& canvas,RectF rect,bool highlight,TilePart part=TilePart::Whole) {
         const auto it=images.find(key(t));
         auto image=it==images.end()?Picture{}:it->second;
         // Without an image, or if its file has become unreadable.
         if (showsContents(t) || (t.folder() && it!=images.end() && !image)) image=folderContents(t);
-        drawTile(canvas,currentStyle(),t,image,rect,highlight,false,size,part,noticeOf(t),cardOf(currentStyle(),t,size).get());
+        drawTile(canvas,currentStyle(),t,image,rect,highlight,false,size,part,noticeOn(t),cardOf(currentStyle(),t,size).get());
     };
     if (!gesture) {render(g,r,hot);return;}
     // Render once per moving/overlapping tile. Keep alpha so a translucent
@@ -1197,7 +1221,7 @@ Hit folderHit(Kind kind,int child) {
 Hit folderAt(const PointF& p) {
     const auto& grid=folderView->grid;
     if (const int title=grid.headingAt(p);title>=0) return folderHit(Heading,title);
-    return folderHit(TileHit,grid.at(p));
+    return aimed(folderHit(TileHit,grid.at(p)),p,grid.board.across);
 }
 void focusOn(const Hit& hit) {
     invalidateHot(focus);
@@ -1309,7 +1333,7 @@ void folderRelease(const PointF& p) {
     if (source.kind==Nothing) return;
     const bool moved=view.lifted;
     endLift(true);
-    if (!moved && folderAt(p)==source) click(source);
+    if (const auto released=folderAt(p);!moved && released==source && released.button==source.button) click(source);
 }
 
 void invalidateResults() {
@@ -1931,8 +1955,8 @@ void readWidgets() {
     });
     widgets::show(choices);
 }
-// Gives each application the notifications that are its own.
-void sortNotifications() {
+// The applications of the Start menu and of the tiles.
+vector<notifications::Entry> knownApplications() {
     vector<notifications::Entry> entries;
     Ids known;
     const auto apps=std::atomic_load(&installed);
@@ -1947,6 +1971,11 @@ void sortNotifications() {
         if (!tile.folder() && !tile.widget()) add(tile.app);
         for (const auto& child:tile.children) add(child.app);
     }
+    return entries;
+}
+// Gives each application the notifications that are its own.
+void sortNotifications() {
+    const auto entries=knownApplications();
     decltype(messages) sorted;
     for (const auto& sender:received.senders) for (const auto& id:owners(sender,entries)) {
         auto& all=sorted[id];
@@ -1966,6 +1995,24 @@ void readNotifications(vector<std::uint32_t> removed={}) {
         received.senders.clear();
         sortNotifications();
     }
+}
+// Gives each application what it plays. The first track counts when it has several.
+void sortPlayers() {
+    const auto entries=heard.empty()?vector<notifications::Entry>{}:knownApplications();
+    decltype(tracks) sorted;
+    for (const auto& track:heard) for (const auto& id:owners({track->player,{},track->player,{}},entries)) sorted.emplace(id,track);
+    if (sorted==tracks) return;
+    tracks=std::move(sorted);
+    repaintTiles();
+}
+// The players are followed while the menu is open. When the tiles do not show them, nothing is
+// asked and nothing is kept.
+void readPlayers() {
+    if (!currentStyle().playing) {
+        players::rest(true);
+        heard.clear();
+        sortPlayers();
+    } else if (fade.open) players::follow();
 }
 void clearNotifications(const Tile& tile) {
     vector<std::uint32_t> ids;
@@ -1999,6 +2046,7 @@ void showMenu(bool request=true,WPARAM release=0,bool nativeStart=false) {
     trace(L"paint\t"+to_wstring(millis(before))+L"\t"+to_wstring(tileCount()));
     if (request) requestSync();
     readNotifications();
+    readPlayers();
     readWidgets();
     if (!lab && layout.style.updates) update::checkWhenDue();
 }
@@ -2008,6 +2056,7 @@ void hideMenu() {
     interruptGesture();
     endLift(false);
     transition(false);
+    players::rest();
     widgets::rest();
 }
 void run(App app) {
@@ -2097,6 +2146,7 @@ void previewStyle(const Appearance& next) {
     draftStyle=next;
     if (trimChanged) icons();
     if (noticed) readNotifications();
+    readPlayers();
     readWidgets();
     if (folders && settings) {
         // Prefer a folder that follows the general setting.
@@ -2571,7 +2621,8 @@ void click(Hit h) {
     if (drawer && h.kind!=Applications) endTree();
     switch (h.kind) {
     case TileHit:
-        if (tileOf(h).folder()) openFolder(tileOf(h).app.id);
+        if (h.button!=players::Button::None) {if (const auto track=noticeOf(tileOf(h)).track) players::press(track->player,h.button);}
+        else if (tileOf(h).folder()) openFolder(tileOf(h).app.id);
         else if (tileOf(h).widget()) openWidget(tileOf(h));
         else run(tileOf(h).app);
         break;
@@ -2700,6 +2751,12 @@ LRESULT writeScene() {
                 const auto& tile=layout.groups[hit.group].tiles[hit.index];
                 text+=L"tile\t"+to_wstring(hit.group)+L"\t"+to_wstring(hit.index)+L"\t"+place(hit.rect)+L"\t"+to_wstring(tile.skip)+L"\t"+
                       to_wstring(tile.folder())+L"\t"+field(tile.app.id)+L"\t"+field(tile.title)+L"\t"+noticed(tile)+L"\n";
+                // What its player plays, and where its two buttons stand.
+                if (const auto track=noticeOf(tile).track) {
+                    const auto button=[&](players::Button one) {return place(playerButton(*track,hit.rect,spanOf(tile,currentStyle().columns),one));};
+                    text+=L"player\t"+field(tile.app.id)+L"\t"+field(track->title)+L"\t"+field(track->artist)+L"\t"+to_wstring(track->playing)+L"\t"+
+                          to_wstring(track->cover!=nullptr)+L"\t"+button(players::Button::Toggle)+L"\t"+button(players::Button::Next)+L"\n";
+                }
             } else if (hit.kind>=Applications && hit.kind<=Photos) text+=L"side\t"+wstring(sides[hit.kind])+L"\t"+place(hit.rect)+L"\n";
         }
         if (folderOpen()) {
@@ -2787,7 +2844,7 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
     case WM_ACTIVATEAPP:
         if (!wp && settings && !busy && fade.open) hideMenu();
         break;
-    case programsReady:refreshTree();filterPrograms(true);sortNotifications();return 0;
+    case programsReady:refreshTree();filterPrograms(true);sortNotifications();sortPlayers();return 0;
     case notificationsRead:
         // Windows has answered a request for access, or the notifications have been read.
         if (wp) readNotifications();
@@ -2797,6 +2854,10 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
             if (!wantedNotifications()) received.senders.clear();
             sortNotifications();
         }
+        return 0;
+    case playersRead:
+        if (currentStyle().playing) heard=players::take();
+        sortPlayers();
         return 0;
     case widgetsRead:
         widgets::take();
@@ -2975,7 +3036,7 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         } else {
             auto src=pressed,dest=at(p);
             pressed={};ReleaseCapture();
-            if (src==dest) click(src);
+            if (src==dest && src.button==dest.button) click(src);
             apply();redraw();
         }
         return 0;
@@ -3181,6 +3242,7 @@ int application(HINSTANCE instance, PCWSTR args) {
     watchDesktop();
     if (!lab) update::watch(hwnd,updateChanged);
     notifications::watch(hwnd,notificationsRead);
+    players::watch(hwnd,playersRead);
     widgets::watch(hwnd,widgetsRead);
     if (packaged && !lab) adoptLogin();
     if (hidden || lab || startsAtLogin()) enableStart();
@@ -3203,6 +3265,7 @@ int application(HINSTANCE instance, PCWSTR args) {
     SetEvent(cancel);
     update::stop();
     notifications::stop();
+    players::stop();
     widgets::stop();
     unwatchDesktop();
     stopListening();
@@ -3216,7 +3279,7 @@ int application(HINSTANCE instance, PCWSTR args) {
     sharp.reset();wallpaper.reset();nextWallpaper.reset();
     CloseHandle(cancel);
     CloseHandle(readingWanted);
-    images.clear();decoded.clear();miniatures.clear();forgetFrame();releaseCaptionFont();
+    images.clear();decoded.clear();miniatures.clear();heard.clear();tracks.clear();forgetFrame();releaseCaptionFont();
     GdiplusShutdown(token);
     trace(L"exit");
     RoUninitialize();

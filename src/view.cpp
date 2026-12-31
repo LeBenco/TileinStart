@@ -178,22 +178,21 @@ static void drawBadge(Graphics& g,const Notice& notice,const RectF& tile) {
     box(g,area,notice.color,area.Height/2);
     label(g,badgeText(notice.count),area,12,color.GetR()*299+color.GetG()*587+color.GetB()*114>156000?0x11151c:0xffffff,true,true);
 }
-// The last message of a tile wide enough for it: its title, then two lines at most, down to
-// "bottom". Gives where the text ends.
-static float drawMessage(Graphics& g,const Notice& notice,float bottom,const RectF& tile,unsigned color,bool draw) {
+// A title on one line, then a text on two lines at most, as far as the area has room for them.
+// Gives where they end.
+static float drawWords(Graphics& g,const wstring& title,const wstring& body,const RectF& area,unsigned color,bool draw) {
     const auto& font=tileFont();
-    const auto& last=notice.latest.front();
-    const float line=font.GetHeight(&g),x=tile.X+7,y=tile.Y+7,wide=badgeArea(notice.count,tile).X-4-x;
-    const auto lines=static_cast<float>(last.body.empty()?0:std::clamp(static_cast<int>((bottom-y-line)/line),0,2));
+    const float line=font.GetHeight(&g);
+    const auto lines=static_cast<float>(body.empty()?0:std::clamp(static_cast<int>((area.Height-line)/line),0,2));
     if (draw) {
-        label(g,last.title,{x,y,wide,line+1},12,color,true);
+        label(g,title,{area.X,area.Y,area.Width,line+1},12,color,true);
         StringFormat format;
         format.SetFormatFlags(StringFormatFlagsLineLimit);
         format.SetTrimming(StringTrimmingEllipsisWord);
         SolidBrush brush(rgb(color));
-        if (lines>0) g.DrawString(last.body.c_str(),-1,&font,{x,y+line,wide,lines*line+1},&format,&brush);
+        if (lines>0) g.DrawString(body.c_str(),-1,&font,{area.X,area.Y+line,area.Width,lines*line+1},&format,&brush);
     }
-    return y+line*(1+lines);
+    return area.Y+line*(1+lines);
 }
 // The background of a tile. A packaged app keeps the one it declares, unless the user chose a
 // colour for the tile or asked for the general colour instead.
@@ -215,42 +214,111 @@ std::shared_ptr<const cards::Card> cardOf(const Appearance& a,const Tile& t,Span
     const auto choice=widgetOf(a,t,size);
     return choice?widgets::card(*choice):nullptr;
 }
+// A part of a picture, over the whole area.
+static void drawPicture(Graphics& g,Bitmap& image,const RectF& area,const RectF& part) {
+    const auto state=g.Save();
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    ImageAttributes edges;
+    edges.SetWrapMode(WrapModeTileFlipXY);
+    g.DrawImage(&image,area,part.X,part.Y,part.Width,part.Height,UnitPixel,&edges);
+    g.Restore(state);
+}
+static RectF whole(Bitmap& image) {return {0,0,static_cast<float>(image.GetWidth()),static_cast<float>(image.GetHeight())};}
+// The icon of a tile, or the first letter of its name.
+static void drawIcon(Graphics& g,const Tile& t,const Picture& image,const RectF& area,unsigned text) {
+    if (image && image->GetWidth() && image->GetHeight()) drawPicture(g,*image,area,whole(*image));
+    else label(g,t.app.name.substr(0,1),area,area.Width*.59f,text,true,true);
+}
+// Where the icon stands in a tile, or in a part of it that spans these places.
+static RectF iconArea(const Appearance& a,const Tile& t,const Picture& image,const RectF& r,Span size) {
+    const auto fit=fitIcon(iconZoom(a,t),image?image->GetWidth():0,image?image->GetHeight():0,{r.Width,r.Height},size);
+    const float w=r.Width*fit.width,h=r.Height*fit.height;
+    const float x=r.X+r.Width*(.5f+static_cast<float>(std::clamp(t.x,-fit.maxX,fit.maxX))*.005f);
+    const float y=r.Y+r.Height*(.5f+static_cast<float>(std::clamp(t.y,-fit.maxY,fit.maxY))*.005f);
+    return {x-w/2,y-h/2,w,h};
+}
+// The same icon around this point, its longest side reduced to that length.
+static RectF smallIcon(const RectF& icon,const PointF& middle,float side) {
+    const float reduced=side/std::max(icon.Width,icon.Height),w=icon.Width*reduced,h=icon.Height*reduced;
+    return {middle.X-w/2,middle.Y-h/2,w,h};
+}
 // The icon of a tile, with its caption and the last message.
 static void drawFace(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,const RectF& r,Span size,TilePart part,const Notice& notice,unsigned text) {
-    const bool ground=part!=TilePart::Caption;
-    float w=r.Width,h=r.Height;
-    const auto sw=image?image->GetWidth():0,sh=image?image->GetHeight():0;
-    const auto fit=fitIcon(iconZoom(a,t),sw,sh,{w,h},size);
-    float iw=w*fit.width,ih=h*fit.height;
-    float cx=r.X+w*(.5f+static_cast<float>(std::clamp(t.x,-fit.maxX,fit.maxX))*.005f);
-    float cy=r.Y+h*(.5f+static_cast<float>(std::clamp(t.y,-fit.maxY,fit.maxY))*.005f);
+    auto icon=iconArea(a,t,image,r,size);
     // The icon makes room for the message: it goes to the bottom left, with the caption beside it.
     const bool message=size.across>1 && !notice.latest.empty();
-    const float side=std::min(w,h)*.23f;
+    const float side=std::min(r.Width,r.Height)*.23f,middle=r.GetBottom()-8-side/2;
+    if (message) icon=smallIcon(icon,{r.X+8+side/2,middle},side);
+    if (part!=TilePart::Caption) drawIcon(g,t,image,icon,text);
     if (message) {
-        const float reduced=side/std::max(iw,ih);
-        iw*=reduced;
-        ih*=reduced;
-        cx=r.X+8+side/2;
-        cy=r.GetBottom()-8-side/2;
-    }
-    if (ground && sw && sh) {
-        const auto imageState=g.Save();
-        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-        g.SetPixelOffsetMode(PixelOffsetModeHalf);
-        ImageAttributes edges;
-        edges.SetWrapMode(WrapModeTileFlipXY);
-        g.DrawImage(image.get(),RectF(cx-iw/2,cy-ih/2,iw,ih),0.f,0.f,
-                    static_cast<float>(sw),static_cast<float>(sh),UnitPixel,&edges);
-        g.Restore(imageState);
-    } else if (ground) {
-        label(g,t.app.name.substr(0,1),{cx-iw/2,cy-ih/2,iw,ih},iw*.59f,text,true,true);
-    }
-    if (message) {
-        const float end=drawMessage(g,notice,cy-side/2-4,r,text,part!=TilePart::Ground);
+        const auto& last=notice.latest.front();
+        const RectF area(r.X+7,r.Y+7,badgeArea(notice.count,r).X-4-(r.X+7),middle-side/2-4-(r.Y+7));
+        const float end=drawWords(g,last.title,last.body,area,text,part!=TilePart::Ground);
         // One line of caption stands level with the middle of the icon.
-        if (showsLabel(a,t)) tileCaption(g,t.title,r.Y,{r.X+side+8,end,w-side-8,cy+12-end},text,part);
-    } else if (showsLabel(a,t)) tileCaption(g,t.title,cy+ih/2,r,text,part);
+        if (showsLabel(a,t)) tileCaption(g,t.title,r.Y,{r.X+side+8,end,r.Width-side-8,middle+12-end},text,part);
+    } else if (showsLabel(a,t)) tileCaption(g,t.title,icon.GetBottom(),r,text,part);
+}
+RectF playerButton(const players::Track& track,const RectF& tile,Span size,players::Button button) {
+    const bool next=button==players::Button::Next;
+    if (size.across<2 || !(next?track.skips:button==players::Button::Toggle && track.toggles)) return {};
+    constexpr float side=32;
+    return {tile.GetRight()-6-side*(!next && track.skips?2.f:1.f),tile.GetBottom()-6-side,side,side};
+}
+// A tile whose application plays something. The cover takes the place of the icon, which goes to
+// its corner. It stands on the left of a tile wider than high, with the words beside it, and
+// fills any other, with the words over its bottom. A tile of one place across has no words: its
+// tooltip gives them.
+static void drawTrack(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,const RectF& r,Span size,TilePart part,const Notice& notice,unsigned text) {
+    using players::Button;
+    const auto& track=*notice.track;
+    const bool ground=part!=TilePart::Caption,beside=size.across>size.down,wide=size.across>1;
+    const RectF area=beside?RectF(r.X,r.Y,r.Height,r.Height):r;
+    const auto icon=iconArea(a,t,image,area,beside?Span{size.down,size.down}:size);
+    if (ground && track.cover) {
+        // The middle of the cover, over the whole area.
+        auto shown=whole(*track.cover);
+        const float scale=std::max(area.Width/shown.Width,area.Height/shown.Height);
+        shown.Inflate((area.Width/scale-shown.Width)/2,(area.Height/scale-shown.Height)/2);
+        drawPicture(g,*track.cover,area,shown);
+        constexpr float side=26;
+        SolidBrush shade(Color(150,0,0,0));
+        g.FillRectangle(&shade,RectF(r.X,r.Y,side+8,side+8));
+        drawIcon(g,t,image,smallIcon(icon,{r.X+4+side/2,r.Y+4+side/2},side),0xffffff);
+    } else if (ground) drawIcon(g,t,image,icon,text);
+    if (!wide) {
+        if (showsLabel(a,t)) tileCaption(g,t.title,track.cover?r.GetBottom():icon.GetBottom(),r,text,part);
+        return;
+    }
+    RectF words(area.GetRight()+8,r.Y+7,r.GetRight()-8,r.GetBottom()-6);
+    if (beside) {
+        words.Width=(notice.count>0?badgeArea(notice.count,r).X-4:r.GetRight()-8)-words.X;
+        words.Height=(track.toggles || track.skips?playerButton(track,r,size,track.skips?Button::Next:Button::Toggle).Y:r.GetBottom()-6)-words.Y;
+    } else {
+        constexpr float band=44;
+        SolidBrush shade(Color(150,0,0,0));
+        if (ground) g.FillRectangle(&shade,RectF(r.X,r.GetBottom()-band,r.Width,band));
+        text=0xffffff;
+        const auto first=playerButton(track,r,size,track.toggles?Button::Toggle:Button::Next);
+        words={r.X+8,r.GetBottom()-band+5,(first.IsEmptyArea()?r.GetRight()-8:first.X-4)-(r.X+8),band-8};
+    }
+    drawWords(g,track.title,track.artist,words,text,part!=TilePart::Ground);
+    if (!ground) return;
+    const Font glyphs(L"Segoe MDL2 Assets",16,FontStyleRegular,UnitPixel);
+    StringFormat format;
+    format.SetAlignment(StringAlignmentCenter);
+    format.SetLineAlignment(StringAlignmentCenter);
+    const auto color=rgb(text);
+    for (const auto button:{Button::Toggle,Button::Next}) {
+        const auto place=playerButton(track,r,size,button);
+        if (place.IsEmptyArea()) continue;
+        if (notice.pointed==button) {
+            SolidBrush light(Color(60,color.GetR(),color.GetG(),color.GetB()));
+            g.FillEllipse(&light,place);
+        }
+        SolidBrush brush(color);
+        g.DrawString(button==Button::Next?L"\xE893":track.playing?L"\xE769":L"\xE768",1,&glyphs,place,&format,&brush);
+    }
 }
 void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,RectF r,bool hot,bool dimmed,Span size,TilePart part,const Notice& notice,const cards::Card* card) {
     const bool ground=part!=TilePart::Caption;
@@ -263,6 +331,7 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
     if (ground && hot) {SolidBrush light(Color(22,255,255,255));g.FillRectangle(&light,r);}
     const unsigned text=isLight(back)?0x11151c:0xffffff;
     if (card) cards::draw(g,*card,r,ground,part!=TilePart::Ground);
+    else if (notice.track) drawTrack(g,a,t,image,r,size,part,notice,text);
     else if (!t.widget()) drawFace(g,a,t,image,r,size,part,notice,text);
     else if (part!=TilePart::Ground) label(g,t.app.name,{r.X+7,r.Y,r.Width-14,r.Height},14,text,false,true);
     if (ground && notice.count>0) drawBadge(g,notice,r);
@@ -735,6 +804,7 @@ struct StyleEditor {
         loadWallpaper(h);
         CheckDlgButton(h,TRIM_STYLE,copy.trim?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(h,PLATE_STYLE,copy.replacePlate?BST_CHECKED:BST_UNCHECKED);
+        CheckDlgButton(h,PLAYING_STYLE,copy.playing?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(h,SCROLL_VERTICAL,copy.scrollVertical?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(h,SCROLL_HORIZONTAL,copy.scrollHorizontal?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(h,UPDATE_WEEKLY,copy.updates?BST_CHECKED:BST_UNCHECKED);
@@ -903,6 +973,8 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             a.trim=IsDlgButtonChecked(h,TRIM_STYLE)==BST_CHECKED;break;
         case PLATE_STYLE:
             a.replacePlate=IsDlgButtonChecked(h,PLATE_STYLE)==BST_CHECKED;break;
+        case PLAYING_STYLE:
+            a.playing=IsDlgButtonChecked(h,PLAYING_STYLE)==BST_CHECKED;break;
         case SCROLL_VERTICAL:
             a.scrollVertical=IsDlgButtonChecked(h,SCROLL_VERTICAL)==BST_CHECKED;break;
         case SCROLL_HORIZONTAL:

@@ -87,4 +87,14 @@ struct CommandLine {
 };
 bool commandLine(const App&,CommandLine&); // What runCommand starts.
 void trace(const wstring& line);
+// The words of a text on one line.
+inline wstring oneLine(const wstring& text) {
+    wstring line;
+    for (const wchar_t c:text) {
+        if (!iswspace(c)) line+=c;
+        else if (!line.empty() && line.back()!=L' ') line+=L' ';
+    }
+    if (!line.empty() && line.back()==L' ') line.pop_back();
+    return line;
+}
 }

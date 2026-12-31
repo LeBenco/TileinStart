@@ -10,21 +10,31 @@
 #include <commctrl.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <propkey.h>
+#include <propvarutil.h>
 #include <roapi.h>
+#include <shcore.h>
+#include <systemmediatransportcontrolsinterop.h>
 #include <tlhelp32.h>
+#include <wrl/client.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Media.h>
+#include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.UI.Notifications.h>
 #include <algorithm>
+#include <atomic>
 #include <set>
 #include <chrono>
 #include <cmath>
 #include <fstream>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace tis;
+using Microsoft::WRL::ComPtr;
 
 namespace {
 fs::path application,results;
@@ -249,6 +259,7 @@ void withControl(WORD code) {
 // ---- What the menu says it shows -----------------------------------------------------------
 struct Scene {
     struct Tile {int group=0,index=0;RECT r{};int skip=0;bool folder=false;wstring id,title;int notifications=0;wstring message;};
+    struct Player {wstring id,title,artist;bool playing=false,cover=false;RECT toggle{},next{};}; // Of a tile of the same identifier.
     struct Group {int index=0;RECT r{};wstring name;};
     struct Side {wstring name;RECT r{};};
     struct Child {int index=0;RECT r{};bool newRow=false;wstring id,title;};
@@ -261,6 +272,7 @@ struct Scene {
     bool reading=false; // One is going on, or asked for.
     wstring folderId,query,text; // text: everything but the scene number, to compare two scenes.
     std::vector<Tile> tiles;
+    std::vector<Player> players;
     std::vector<Group> groups;
     std::vector<Side> sides;
     std::vector<Child> children;
@@ -306,6 +318,7 @@ Scene parse(const wstring& text) {
         if (f[0]==L"menu") {scene.visible=n(2)!=0;scene.menu=r(3);scene.offset=n(7);scene.limit=n(8);scene.dragging=n(9)!=0;scene.busy=n(10)!=0;scene.sideways=n(11);scene.reach=n(12);scene.readings=n(13);scene.reading=n(14)!=0;}
         else if (f[0]==L"group") scene.groups.push_back({n(1),r(2),s(6)});
         else if (f[0]==L"tile") scene.tiles.push_back({n(1),n(2),r(3),n(7),n(8)!=0,s(9),s(10),n(11),s(12)});
+        else if (f[0]==L"player") scene.players.push_back({s(1),s(2),s(3),n(4)!=0,n(5)!=0,r(6),r(10)});
         else if (f[0]==L"side") scene.sides.push_back({s(1),r(2)});
         else if (f[0]==L"folder") {scene.folderOpen=true;scene.folder=r(1);scene.folderId=s(5);}
         else if (f[0]==L"child") scene.children.push_back({n(1),r(2),n(6)!=0,s(7),s(8)});
@@ -862,6 +875,91 @@ struct Announcer {
         Centre::CreateToastNotifier(id).Show(toast);
         until([&] {return left()==before+1;},L"the notification reaches the notification centre",8000);
     }
+};
+// An application of the Start menu whose identifier is that of a tile. Starting it does nothing:
+// it is this program. Removed with it.
+struct StartMenuShortcut {
+    fs::path file;
+    explicit StartMenuShortcut(const wchar_t* id) {
+        PWSTR folder=nullptr;
+        expect(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Programs,0,nullptr,&folder)),L"no Start menu folder");
+        file=fs::path(folder)/L"Tile in Start test player.lnk";
+        CoTaskMemFree(folder);
+        wchar_t self[MAX_PATH]{};
+        GetModuleFileNameW(nullptr,self,ARRAYSIZE(self));
+        ComPtr<IShellLinkW> link;
+        ComPtr<IPropertyStore> store;
+        ComPtr<IPersistFile> saved;
+        PROPVARIANT value{};
+        expect(SUCCEEDED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link))) && SUCCEEDED(link->SetPath(self)) &&
+               SUCCEEDED(link->SetArguments(L"--idle")) && SUCCEEDED(link.As(&store)) && SUCCEEDED(InitPropVariantFromString(id,&value)),L"the shortcut cannot be made");
+        const bool named=SUCCEEDED(store->SetValue(PKEY_AppUserModel_ID,value)) && SUCCEEDED(store->Commit());
+        PropVariantClear(&value);
+        expect(named && SUCCEEDED(link.As(&saved)) && SUCCEEDED(saved->Save(file.c_str(),TRUE)),L"the shortcut cannot be saved");
+        const auto listed=L"shell:AppsFolder\\"+wstring(id);
+        until([&] {ComPtr<IShellItem> item;return SUCCEEDED(SHCreateItemFromParsingName(listed.c_str(),nullptr,IID_PPV_ARGS(&item)));},L"the Start menu lists the application of the test",30000);
+    }
+    StartMenuShortcut(const StartMenuShortcut&)=delete;
+    StartMenuShortcut& operator=(const StartMenuShortcut&)=delete;
+    ~StartMenuShortcut() {std::error_code ignored;fs::remove(file,ignored);}
+};
+// This program as a player: Windows learns what it plays through its media controls, as for any
+// other. Asked for the next track, it goes to "Second".
+class Player {
+public:
+    std::atomic<bool> playing{true};
+    explicit Player(const fs::path& cover) : thread([this,cover] {run(cover);}) {
+        until([this] {return state!=0;},L"the player starts",10000);
+        if (state<0) {thread.join();fail(L"Windows refuses the player of the test");}
+    }
+    Player(const Player&)=delete;
+    Player& operator=(const Player&)=delete;
+    ~Player() {
+        PostThreadMessageW(GetThreadId(thread.native_handle()),WM_QUIT,0,0);
+        thread.join();
+    }
+private:
+    using Controls=winrt::Windows::Media::SystemMediaTransportControls;
+    using Button=winrt::Windows::Media::SystemMediaTransportControlsButton;
+    using Status=winrt::Windows::Media::MediaPlaybackStatus;
+    void run(const fs::path& cover) {
+        const auto apartment=RoInitialize(RO_INIT_MULTITHREADED);
+        const HWND owner=CreateWindowExW(0,L"STATIC",L"Player of the test",WS_POPUP,0,0,0,0,nullptr,nullptr,nullptr,nullptr);
+        try {
+            Controls controls{nullptr};
+            winrt::check_hresult(winrt::get_activation_factory<Controls,ISystemMediaTransportControlsInterop>()->GetForWindow(owner,winrt::guid_of<Controls>(),winrt::put_abi(controls)));
+            controls.IsEnabled(true);
+            controls.IsPlayEnabled(true);
+            controls.IsPauseEnabled(true);
+            controls.IsNextEnabled(true);
+            const auto display=controls.DisplayUpdater();
+            const auto show=[display](const wchar_t* title) {
+                display.MusicProperties().Title(title);
+                display.MusicProperties().Artist(L"Singer");
+                display.Update();
+            };
+            const auto pressed=controls.ButtonPressed(winrt::auto_revoke,[this,show](const Controls& own,const auto& asked) {
+                if (asked.Button()==Button::Next) show(L"Second");
+                else if (asked.Button()==Button::Play || asked.Button()==Button::Pause) {
+                    playing=asked.Button()==Button::Play;
+                    own.PlaybackStatus(playing?Status::Playing:Status::Paused);
+                }
+            });
+            winrt::Windows::Storage::Streams::IRandomAccessStream picture{nullptr};
+            winrt::check_hresult(CreateRandomAccessStreamOnFile(cover.c_str(),static_cast<DWORD>(winrt::Windows::Storage::FileAccessMode::Read),winrt::guid_of<winrt::Windows::Storage::Streams::IRandomAccessStream>(),winrt::put_abi(picture)));
+            display.Type(winrt::Windows::Media::MediaPlaybackType::Music);
+            display.Thumbnail(winrt::Windows::Storage::Streams::RandomAccessStreamReference::CreateFromStream(picture));
+            show(L"First");
+            controls.PlaybackStatus(Status::Playing);
+            state=1;
+            for (MSG message;GetMessageW(&message,nullptr,0,0)>0;) DispatchMessageW(&message);
+            controls.IsEnabled(false);
+        } catch (...) {state=-1;}
+        DestroyWindow(owner);
+        if (SUCCEEDED(apartment)) RoUninitialize();
+    }
+    std::atomic<int> state{0}; // 1 when it plays, -1 when it could not.
+    std::thread thread;
 };
 // Files made for a test, in a folder of their own: two pictures of different sizes and a note.
 struct TestFolder {
@@ -1671,6 +1769,64 @@ void tileNotifications() {
     shows(0,{},0,L"the folder shows no notification once they are cleared");
     until([&] {return second.left()==0;},L"Windows does not have the notifications of the folder any more",8000);
 }
+// A real player, known to Windows through its media controls: nothing shows until the settings ask
+// for it. Then its tile shows what it plays, follows it while the menu is open, and its buttons
+// pause it, resume it and go to the next track without closing the menu.
+void playerTile() {
+    const TestFolder files;
+    const StartMenuShortcut shortcut(A1);
+    SetCurrentProcessExplicitAppUserModelID(A1); // Windows 10 leaves it aside, and names the player by the file of its program.
+    auto player=std::make_unique<Player>(files.first);
+    auto layout=fixture();
+    layout.find(A1)->width=2;
+    Menu menu(&layout);
+    const auto shows=[&](const wchar_t* title,bool playing,const wstring& when) {
+        until([&] {
+            const auto now=menu.settle();
+            if (!now.visible) fail(L"the menu hides, although "+when);
+            if (!title) return now.players.empty();
+            return now.players.size()==1 && now.players[0].id==A1 && now.players[0].title==title && now.players[0].artist==L"Singer" && now.players[0].cover && now.players[0].playing==playing;
+        },when,15000);
+    };
+    const auto choose=[&](bool wanted) {
+        const HWND settings=openSettings(menu);
+        selectTab(settings,2);
+        tick(settings,PLAYING_STYLE,wanted);
+        saveSettings(settings);
+        until([&] {return menu.saved().style.playing==wanted;},L"the choice is saved",8000);
+        menu.show();
+    };
+    shows(nullptr,false,L"without a choice of the user, no player shows");
+    choose(true);
+    shows(L"First",true,L"the tile shows what the player plays");
+    screenshot(results/L"player-shown.png");
+    const auto press=[&](RECT Scene::Player::*button) {input::click(centre(menu.settle().players.at(0).*button));};
+    press(&Scene::Player::toggle);
+    shows(L"First",false,L"the button pauses the player");
+    expect(!player->playing,L"the player was not paused");
+    press(&Scene::Player::toggle);
+    shows(L"First",true,L"the same button resumes it");
+    expect(player->playing,L"the player was not resumed");
+    press(&Scene::Player::next);
+    shows(L"Second",true,L"the other button goes to the next track");
+    player.reset();
+    shows(nullptr,false,L"the tile is an ordinary one once the player has ended");
+    player=std::make_unique<Player>(files.first);
+    wchar_t build[16]{};
+    DWORD size=sizeof(build);
+    RegGetValueW(HKEY_LOCAL_MACHINE,L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",L"CurrentBuildNumber",RRF_RT_REG_SZ,nullptr,build,&size);
+    if (_wtoi(build)<22000) {
+        // Windows 10 does not tell of it before the menu opens again.
+        PostMessageW(menu.window,WM_APP+10,0,0);
+        until([&] {return !menu.scene().visible;},L"the menu hides",8000);
+        menu.show();
+    }
+    shows(L"First",true,L"the tile shows a player that has started");
+    choose(false);
+    shows(nullptr,false,L"no player shows once the settings do not want it");
+    choose(true);
+    shows(L"First",true,L"the tile shows the same track once the settings want it again");
+}
 // No text is cut in the settings or in the editors, in French and in English.
 void dialogTexts() {
     for (const auto language:{L"fr",L"en"}) {
@@ -2169,7 +2325,7 @@ struct Case {const wchar_t* name;void (*run)();};
 const Case cases[]={
     {L"first-launch",firstLaunch},{L"fixture",fixtureShown},{L"reorder",reorderInGroup},{L"move-to-group",moveToGroup},
     {L"empty-place",emptyPlace},{L"folder",folder},{L"remove",removeTile},{L"search",search},{L"search-launch",searchLaunch},{L"typed-path",openTypedPath},
-    {L"launch",launchApplication},{L"settings",settingsTabs},{L"settings-effects",settingsEffects},{L"notifications",tileNotifications},{L"background",backgroundFollows},{L"background-blur",backgroundBlur},{L"menu-animation",menuAnimation},{L"dialog-texts",dialogTexts},
+    {L"launch",launchApplication},{L"settings",settingsTabs},{L"settings-effects",settingsEffects},{L"notifications",tileNotifications},{L"player",playerTile},{L"background",backgroundFollows},{L"background-blur",backgroundBlur},{L"menu-animation",menuAnimation},{L"dialog-texts",dialogTexts},
     {L"wheel",wheelScroll},{L"scrolling",scrolling},{L"drag-past-screen",dragPastTheScreen},{L"tile-editor",tileEditor},
     {L"tile-size",tileSize},{L"tile-size-move",moveSizedTile},{L"tile-size-folder",sizeInFolder},
     {L"icon-picker",iconPicker},{L"reading-keeps-extensions",readingKeepsExtensions},{L"group-rename",renameGroup},{L"group-new",newGroup},{L"group-move",moveGroup},
@@ -2185,6 +2341,7 @@ int wmain(int argc,wchar_t** argv) {
     std::vector<wstring> only;
     for (int i=1;i<argc;++i) {
         const wstring option=argv[i];
+        if (option==L"--idle") return 0; // Started from the tile of the player: see StartMenuShortcut.
         if (option==L"--app" && i+1<argc) application=argv[++i];
         else if (option==L"--out" && i+1<argc) results=argv[++i];
         else if (option==L"--case" && i+1<argc) only.push_back(argv[++i]);

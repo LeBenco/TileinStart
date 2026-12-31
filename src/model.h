@@ -36,6 +36,7 @@ struct Appearance {
     wstring language; // Locale name. Empty follows Windows.
     bool updates=false; // Look for a new version once a week.
     int notifications=NoNotifications;
+    bool playing=false; // The tile of a player shows what it plays.
 };
 // A position counts tile steps and inter-group spacing separately so that it
 // survives changes in tile size, screen resolution and DPI.

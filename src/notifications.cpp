@@ -47,16 +47,6 @@ wstring activator(const wstring& id) {
     PathUnquoteSpacesW(server.data());
     return server.c_str(); // Shorter than the buffer.
 }
-// The words of a text on one line.
-wstring oneLine(const wstring& text) {
-    wstring line;
-    for (const wchar_t c:text) {
-        if (!iswspace(c)) line+=c;
-        else if (!line.empty() && line.back()!=L' ') line+=L' ';
-    }
-    if (!line.empty() && line.back()==L' ') line.pop_back();
-    return line;
-}
 // The first text of a notification is its title. The others follow each other.
 void readTexts(const native::Notification& notification,Message& message) {
     const auto visual=notification.Visual();
@@ -70,13 +60,6 @@ void readTexts(const native::Notification& notification,Message& message) {
         else if (!text.empty()) message.body+=(message.body.empty()?L"":L" ")+text;
     }
 }
-// False when the program ends first, or when Windows does not answer.
-template<class Operation> bool finished(const Operation& operation) {
-    const bool done=ended(stopping.get(),[&](auto tell) {operation.Completed([tell=std::move(tell)](const auto&,AsyncStatus) {tell();});});
-    if (done) return operation.Status()==AsyncStatus::Completed;
-    operation.Cancel();
-    return false;
-}
 Reading list(const Demand& demand) {
     Reading reading;
     const auto color=winrt::Windows::UI::ViewManagement::UISettings().GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Accent);
@@ -89,7 +72,7 @@ Reading list(const Demand& demand) {
         catch (const winrt::hresult_error&) {trace(L"notification-kept\t"+std::to_wstring(id));} // Most likely gone in the meantime.
     }
     const auto operation=listener.GetNotificationsAsync(native::NotificationKinds::Toast);
-    if (!finished(operation)) return reading;
+    if (!finished(stopping.get(),operation)) return reading;
     std::map<wstring,Sender,Insensitive> senders;
     for (const auto& received:operation.GetResults()) {
         // One that cannot be read does not hide the others.
@@ -119,13 +102,20 @@ vector<wstring> owners(const Sender& sender,const vector<Entry>& entries) {
     };
     if (collect([&](const Entry& entry) {return same(entry.id,sender.id);})) return found;
     if (const fs::path program=sender.program;!program.empty()) {
-        if (collect([&](const Entry& entry) {return same(entry.program,program.native());})) return found;
+        // Windows 10 only gives the file name of the program of a player.
+        const bool path=program.has_parent_path();
+        if (collect([&](const Entry& entry) {return same(path?entry.program:fs::path(entry.program).filename().native(),program.native());})) return found;
         // Another program of the same folder, such as a DLL. Its identifier then holds that of the application.
         if (collect([&](const Entry& entry) {
             return !entry.program.empty() && StrStrIW(sender.id.c_str(),entry.id.c_str()) &&
                    same(fs::path(entry.program).parent_path().native(),program.parent_path().native());
         })) return found;
     }
+    // A browser adds its profile to its own identifier: "MSEdge.UserData.Profile1".
+    if (collect([&](const Entry& entry) {
+        const auto own=entry.id.size();
+        return own && sender.id.size()>own && sender.id[own]==L'.' && same(sender.id.substr(0,own),entry.id);
+    })) return found;
     collect([&](const Entry& entry) {return !sender.name.empty() && same(entry.name,sender.name);});
     return found;
 }

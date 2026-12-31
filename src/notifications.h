@@ -17,7 +17,7 @@ struct Message {
 };
 struct Sender {
     wstring id,name; // Of the application, as Windows gives them.
-    wstring program; // The program registered to answer for a classic application, if any.
+    wstring program; // The program registered to answer for a classic application, if any. Its file name can do.
     vector<Message> messages;
 };
 struct Reading {
@@ -28,7 +28,7 @@ struct Reading {
 struct Entry {
     wstring id,name,program;
 };
-// The applications that a sender stands for. Its own identifier tells first, then the program
+// The applications that a sender stands for, or a player: see players.h. Its own identifier tells first, then the program
 // that answers for it, and only then its name: two applications can have the same.
 vector<wstring> owners(const Sender&,const vector<Entry>&);
 

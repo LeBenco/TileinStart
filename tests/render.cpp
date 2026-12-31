@@ -2032,6 +2032,32 @@ static void checkTileLabels() {
     std::cout << "PASS label visibility and application name tooltip for hidden and empty captions\n";
 }
 
+// The tile of an application, black and without a caption, with a red icon in its middle.
+static tis::Tile blackTile(PCWSTR id,int mode=tis::UseGlobal) {
+    tis::Tile tile;
+    tile.app={id,id,{}};
+    tile.notifications=mode;
+    tile.color=0;
+    tile.opacity=100;
+    return tile;
+}
+// How many points of a part of that tile pass a test, once it spans that many places.
+template<class Test> static int noticedPoints(tis::Span size,const tis::Notice& notice,const Gdiplus::Rect& part,Test test) {
+    const auto icon=std::make_shared<Gdiplus::Bitmap>(32,32,PixelFormat32bppPARGB);
+    Gdiplus::Graphics(icon.get()).Clear(Gdiplus::Color(0xffff0000));
+    tis::Appearance style;
+    style.labels=tis::Never;
+    const int w=size.across*128-4,h=size.down*128-4;
+    Gdiplus::Bitmap bitmap(w,h,PixelFormat32bppPARGB);
+    {
+        Gdiplus::Graphics g(&bitmap);
+        drawTile(g,style,blackTile(L"A"),icon,Gdiplus::RectF(0,0,static_cast<float>(w),static_cast<float>(h)),false,false,size,tis::TilePart::Whole,notice);
+    }
+    return points(bitmap,part,test);
+}
+static bool isRed(const Gdiplus::Color& pixel) {return pixel.GetRed()>200 && pixel.GetGreen()<40;}
+static bool isWhite(const Gdiplus::Color& pixel) {return pixel.GetRed()>160 && pixel.GetGreen()>160;}
+
 // Which tile a notification belongs to, then what the tile makes of it: a number and the last
 // message on the tile, the last three in the tooltip.
 static void checkNotifications() {
@@ -2051,18 +2077,15 @@ static void checkNotifications() {
     assert(owner({L"FirefoxToast-308046B0AF4A39CB",L"Firefox Nightly",L"C:\\Programs\\Firefox\\notifier.dll",{}})==L"308046B0AF4A39CB ");
     assert(owner({L"FirefoxToast-Other",L"Another",L"C:\\Programs\\Firefox\\notifier.dll",{}}).empty());
     assert(owner({L"Unknown",L"mail",{},{}})==L"Mail!App Other " && owner({L"Unknown",{},{},{}}).empty());
+    // A browser with a profile of its own, then a player that Windows 10 names by the file of its program.
+    assert(owner({L"edge.UserData.Profile1",{},{},{}})==L"Edge " && owner({L"Edges.UserData",{},{},{}}).empty());
+    assert(owner({L"Firefox.exe",{},L"Firefox.exe",{}})==L"308046B0AF4A39CB " && owner({L"fox.exe",{},L"fox.exe",{}}).empty());
 
     const auto message=[](unsigned id,long long time,PCWSTR title,PCWSTR body) {return notifications::Message{id,time,title,body};};
-    const auto tile=[](PCWSTR id,int mode) {
-        Tile t;
-        t.app={id,id,{}};
-        t.notifications=mode;
-        return t;
-    };
     layout={};
-    layout.groups.push_back({L"Group",{tile(L"A",UseGlobal),tile(L"B",CountNotifications),tile(L"C",UseGlobal)}});
+    layout.groups.push_back({L"Group",{blackTile(L"A"),blackTile(L"B",CountNotifications),blackTile(L"C")}});
     auto& tiles=layout.groups[0].tiles;
-    tiles[2].children={tile(L"D",ReadNotifications),tile(L"E",UseGlobal),tile(L"F",NoNotifications)};
+    tiles[2].children={blackTile(L"D",ReadNotifications),blackTile(L"E"),blackTile(L"F",NoNotifications)};
     received.accent=0x0078d4;
     received.senders={{L"A",L"A",{},{message(1,10,L"First",L"one"),message(4,40,L"Fourth",L""),message(2,20,L"Second",L"two"),message(3,30,L"Third",L"three")}},
         {L"b",L"B",{},{message(5,50,L"Text",L"text")}},{L"D",L"D",{},{message(6,60,L"D",L"d"),message(7,70,L"D",L"d")}},
@@ -2085,33 +2108,16 @@ static void checkNotifications() {
     assert(TileTip::text(layout.style,tiles[0],lengthy)==L"A, 4 notifications\n"+wstring(159,L'x')+L"…");
     // Nothing is kept once no tile wants any.
     layout.style.notifications=NoNotifications;
-    tiles={tile(L"A",UseGlobal)};
+    tiles={blackTile(L"A")};
     wanted=wantedNotifications();
     readNotifications();
     assert(!wanted && messages.empty() && received.senders.empty());
 
-    // A black tile without a caption, with a red icon in its middle.
-    Appearance style;
-    style.labels=Never;
-    auto shown=tile(L"A",UseGlobal);
-    shown.color=0;
-    shown.opacity=100;
-    const auto icon=std::make_shared<Bitmap>(32,32,PixelFormat32bppPARGB);
-    {Graphics g(icon.get());g.Clear(Color(0xffff0000));}
-    const auto count=[&](int across,const Notice& notice,const Rect& part,auto test) {
-        Bitmap bitmap(across*128-4,124,PixelFormat32bppPARGB);
-        {
-            Graphics g(&bitmap);
-            drawTile(g,style,shown,icon,RectF(0,0,static_cast<float>(across*128-4),124),false,false,{across,1},TilePart::Whole,notice);
-        }
-        return points(bitmap,part,test);
-    };
+    const auto count=[](int across,const Notice& notice,const Rect& part,auto test) {return noticedPoints({across,1},notice,part,test);};
     const auto plate=[](const Color& pixel) {return (pixel.GetValue()&0xffffffu)==0x0078d4;};
-    const auto white=[](const Color& pixel) {return pixel.GetRed()>160 && pixel.GetGreen()>160;};
-    const auto red=[](const Color& pixel) {return pixel.GetRed()>200 && pixel.GetGreen()<40;};
     const Rect corner(90,4,34,26),whole(0,0,124,124);
     assert(count(1,{},whole,plate)==0 && count(1,four,corner,plate)>150);
-    assert(count(1,four,corner,plate)==count(1,four,whole,plate) && count(1,four,corner,white)>5);
+    assert(count(1,four,corner,plate)==count(1,four,whole,plate) && count(1,four,corner,isWhite)>5);
     // The disc widens with the number, up to 99+.
     auto more=four;
     int widest=count(1,more,whole,plate);
@@ -2128,11 +2134,93 @@ static void checkNotifications() {
     auto number=four;
     number.latest.clear();
     const Rect top(4,4,200,60),bottomLeft(4,84,40,36),middle(110,46,32,32);
-    assert(count(1,four,{4,4,84,26},white)==0 && count(1,four,{50,50,24,24},red)==24*24);
-    assert(count(2,four,top,white)>60 && count(2,four,bottomLeft,red)>500 && count(2,four,middle,red)==0);
-    assert(count(2,number,top,white)==0 && count(2,number,bottomLeft,red)==0 && count(2,number,middle,red)==32*32);
+    assert(count(1,four,{4,4,84,26},isWhite)==0 && count(1,four,{50,50,24,24},isRed)==24*24);
+    assert(count(2,four,top,isWhite)>60 && count(2,four,bottomLeft,isRed)>500 && count(2,four,middle,isRed)==0);
+    assert(count(2,number,top,isWhite)==0 && count(2,number,bottomLeft,isRed)==0 && count(2,number,middle,isRed)==32*32);
     layout={};
     std::cout << "PASS notifications: owner of each, order, folders, general and own settings, tooltip, number and message on the tile\n";
+}
+
+// Which tile a player belongs to, then what the tile makes of its track: the cover in place of the
+// icon, the words and the two buttons as far as there is room, and the tooltip.
+static void checkPlayers() {
+    using namespace tis;
+    using players::Button;
+    using players::Track;
+    const auto cover=std::make_shared<Bitmap>(40,20,PixelFormat32bppPARGB);
+    Graphics(cover.get()).Clear(Color(0xff0000ff));
+    const auto played=[&](PCWSTR player,PCWSTR title,bool playing) {return std::make_shared<const Track>(Track{player,title,L"Artist",cover,playing,true,true});};
+    layout={};
+    layout.style.playing=true;
+    layout.groups.push_back({L"Group",{blackTile(L"A"),blackTile(L"B"),blackTile(L"C")}});
+    auto& tiles=layout.groups[0].tiles;
+    tiles[1].app.link=L"C:\\Programs\\Player\\player.exe";
+    tiles[2].children={blackTile(L"D")};
+    heard={played(L"a",L"First",true),played(L"A",L"Second",false),played(L"player.exe",L"Third",false),played(L"D",L"Fourth",true),played(L"E",L"Fifth",true)};
+    sortPlayers();
+    const auto first=noticeOf(tiles[0]),byProgram=noticeOf(tiles[1]),folder=noticeOf(tiles[2]),inside=noticeOf(tiles[2].children[0]);
+    assert(first.track==heard[0] && byProgram.track==heard[2] && !folder.track && inside.track==heard[3]);
+    layout.style.labels=Always;
+    tiles[0].title=L"Label";
+    assert(TileTip::text(layout.style,tiles[0],first)==L"A\nFirst – Artist" && TileTip::text(layout.style,tiles[0]).empty());
+    auto noticed=first;
+    noticed.count=1;
+    noticed.latest={{1,1,L"Message",{}}};
+    assert(TileTip::text(layout.style,tiles[0],noticed)==L"A, 1 notification\nFirst – Artist\nMessage");
+    // Nothing is kept once the settings do not want it.
+    layout.style.playing=false;
+    readPlayers();
+    assert(heard.empty() && tracks.empty());
+    layout={};
+
+    // The buttons: none on a tile of one place across, and only those that the player has.
+    const auto place=[](bool toggles,bool skips,Span size,Button button) {
+        Track track;
+        track.toggles=toggles;
+        track.skips=skips;
+        return playerButton(track,{0,0,static_cast<float>(size.across*128-4),static_cast<float>(size.down*128-4)},size,button);
+    };
+    assert(place(true,true,{1,1},Button::Toggle).IsEmptyArea() && place(true,true,{1,2},Button::Next).IsEmptyArea());
+    assert(place(false,true,{2,1},Button::Toggle).IsEmptyArea() && place(true,false,{2,1},Button::Next).IsEmptyArea() && place(true,true,{2,1},Button::None).IsEmptyArea());
+    const auto toggle=place(true,true,{2,1},Button::Toggle),next=place(true,true,{2,1},Button::Next);
+    // The mouse finds them, on a tile of the menu and on one of an open folder.
+    layout.groups.push_back({L"Group",{blackTile(L"A"),blackTile(L"B")}});
+    layout.groups[0].tiles[0].width=2;
+    layout.groups[0].tiles[1].children={blackTile(L"C"),blackTile(L"A")};
+    layout.groups[0].tiles[1].children[1].width=2;
+    tracks[L"A"]=first.track;
+    const auto aim=[&](int index,int child,float x,float y) {return aimed({TileHit,0,index,{0,0,252,124},child},{x,y},3).button;};
+    assert(aim(0,-1,toggle.X+4,toggle.Y+4)==Button::Toggle && aim(0,-1,next.X+4,next.Y+4)==Button::Next && aim(0,-1,60,60)==Button::None);
+    assert(aim(1,1,next.X+4,next.Y+4)==Button::Next && aim(1,0,next.X+4,next.Y+4)==Button::None && aim(1,-1,next.X+4,next.Y+4)==Button::None);
+    tracks.clear();
+    layout={};
+    assert(toggle.GetRight()==next.X && next.GetRight()<252 && next.GetBottom()<124 && place(true,false,{2,1},Button::Toggle).Equals(next));
+
+    const auto count=[](Span size,const Notice& notice,const Rect& part,auto test) {return noticedPoints(size,notice,part,test);};
+    const auto blue=[](const Color& pixel) {return pixel.GetBlue()>200 && pixel.GetRed()<40;};
+    const auto lit=[](const Color& pixel) {return pixel.GetRed()>30;};
+    const auto rect=[](const RectF& r) {return Rect(static_cast<int>(r.X),static_cast<int>(r.Y),static_cast<int>(r.Width),static_cast<int>(r.Height));};
+    const Rect corner(0,0,34,34),words(130,6,116,50),middle(46,46,32,32);
+    // One place: the cover fills the tile, the icon is in its corner.
+    assert(count({1,1},first,{40,40,84,84},blue)==84*84 && count({1,1},first,corner,isRed)>500 && count({1,1},first,middle,isRed)==0);
+    // Two places: the cover is a square on the left, with the words and the buttons beside it.
+    assert(count({2,1},first,{40,40,84,84},blue)==84*84 && count({2,1},first,{126,0,126,124},blue)==0);
+    assert(count({2,1},first,words,isWhite)>60 && count({2,1},first,rect(toggle),isWhite)>10 && count({2,1},first,rect(next),isWhite)>10);
+    auto pointed=first;
+    pointed.pointed=Button::Next;
+    assert(count({2,1},pointed,rect(next),lit)>count({2,1},first,rect(next),lit)+300);
+    assert(count({2,1},pointed,rect(toggle),lit)==count({2,1},first,rect(toggle),lit));
+    // A paused player offers to resume, and one without a cover leaves the icon where it would be.
+    auto paused=first;
+    auto track=*first.track;
+    track.playing=false;
+    track.cover.reset();
+    paused.track=std::make_shared<const Track>(track);
+    assert(count({2,1},paused,rect(toggle),isWhite)!=count({2,1},first,rect(toggle),isWhite));
+    assert(count({2,1},paused,middle,isRed)==32*32 && count({2,1},paused,words,isWhite)==count({2,1},first,words,isWhite));
+    // Two places by two: the cover fills the tile, the words are over its bottom.
+    assert(count({2,2},first,{40,40,212,160},blue)==212*160 && count({2,2},first,{0,208,180,44},isWhite)>60);
+    std::cout << "PASS players: owner of each, folders, setting, tooltip, cover, words and buttons on the tile\n";
 }
 
 // The card of a widget: what its template and its data say, where its elements stand, then the
@@ -2424,6 +2512,7 @@ int main(int argc,char**) {
     checkBlur();
     checkTileLabels();
     checkNotifications();
+    checkPlayers();
     checkWidgets();
     checkFolderGrid();
     checkFolderGroups();
