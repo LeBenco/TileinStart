@@ -634,13 +634,13 @@ struct StyleEditor {
     Picture logo{};
     wil::unique_hfont nameFont{};
     bool looked=false; // For a new version, since the settings opened.
-    static constexpr int about=4; // The index of the last tab.
+    static constexpr int about=5; // The index of the last tab.
 
     // The resource lays the settings of each tab one band below those of the previous tab. Every
     // control moves up to the page and remembers its tab. What stands under the tabs stays.
     void arrangeTabs(HWND h) {
         const auto tabs=GetDlgItem(h,STYLE_TABS);
-        for (const auto title:{tr(L"General"),tr(L"Layout"),tr(L"Tiles"),tr(L"Background"),tr(L"About")}) {
+        for (const auto title:{tr(L"General"),tr(L"Layout"),tr(L"Tiles"),tr(L"Live tiles"),tr(L"Background"),tr(L"About")}) {
             TCITEMW item{};
             item.mask=TCIF_TEXT;
             item.pszText=const_cast<PWSTR>(title);

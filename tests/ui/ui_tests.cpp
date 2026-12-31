@@ -632,7 +632,7 @@ HWND openSettings(const Menu& menu) {
     input::click(centre(scene.side(L"style").r));
     HWND settings=nullptr;
     until([&] {settings=dialog(menu,STYLE_TABS);return settings!=nullptr;},L"the settings open",10000);
-    expect(SendMessageW(GetDlgItem(settings,STYLE_TABS),TCM_GETITEMCOUNT,0,0)==5,L"the settings do not have five tabs");
+    expect(SendMessageW(GetDlgItem(settings,STYLE_TABS),TCM_GETITEMCOUNT,0,0)==6,L"the settings do not have six tabs");
     firstTab(settings);
     return settings;
 }
@@ -1168,14 +1168,14 @@ void launchApplication() {
     input::click(centre(scene.need(CharacterMap).r));
     startedThenClosed(menu,L"charmap.exe",L"Character Map");
 }
-// The settings have five tabs, each with its own controls, and save a box ticked on the third
+// The settings have six tabs, each with its own controls, and save a box ticked on the third
 // one and on the last. A test profile never looks for a new version.
 void settingsTabs() {
     const auto layout=fixture();
     Menu menu(&layout);
     const HWND settings=openSettings(menu);
-    const HWND language=GetDlgItem(settings,LANGUAGE_CTL),columns=GetDlgItem(settings,COLUMNS_CTL),plate=GetDlgItem(settings,PLATE_STYLE),tint=GetDlgItem(settings,TINT_HEX);
-    const auto shown=[&] {return (IsWindowVisible(language)?1:0)+(IsWindowVisible(columns)?2:0)+(IsWindowVisible(plate)?4:0)+(IsWindowVisible(tint)?8:0);};
+    const HWND language=GetDlgItem(settings,LANGUAGE_CTL),columns=GetDlgItem(settings,COLUMNS_CTL),plate=GetDlgItem(settings,PLATE_STYLE),tint=GetDlgItem(settings,TINT_HEX),playing=GetDlgItem(settings,PLAYING_STYLE);
+    const auto shown=[&] {return (IsWindowVisible(language)?1:0)+(IsWindowVisible(columns)?2:0)+(IsWindowVisible(plate)?4:0)+(IsWindowVisible(tint)?8:0)+(IsWindowVisible(playing)?16:0);};
     expect(shown()==1,L"the first tab does not show the general settings alone");
     nextTab(settings);
     until([&] {return shown()==2;},L"the second tab shows the layout settings alone",8000);
@@ -1183,7 +1183,9 @@ void settingsTabs() {
     nextTab(settings);
     until([&] {return shown()==4;},L"the third tab shows the settings of the tiles alone",8000);
     nextTab(settings);
-    until([&] {return shown()==8;},L"the fourth tab shows the background settings alone",8000);
+    until([&] {return shown()==16 && IsWindowVisible(GetDlgItem(settings,NOTIFICATIONS_CTL));},L"the fourth tab shows what tiles can show of their applications alone",8000);
+    nextTab(settings);
+    until([&] {return shown()==8;},L"the fifth tab shows the background settings alone",8000);
     nextTab(settings);
     until([&] {return shown()==0 && IsWindowVisible(GetDlgItem(settings,LOGO)) && IsWindowVisible(GetDlgItem(settings,SOURCE_LINK));},L"the last tab shows what the program is",8000);
     expect(textOf(GetDlgItem(settings,ABOUT_COPYRIGHT)).find(L"Benco")!=wstring::npos && textOf(GetDlgItem(settings,ABOUT_NAME)).find(L'.')!=wstring::npos,L"the version or the copyright is missing");
@@ -1736,7 +1738,7 @@ void tileNotifications() {
     };
     shows(0,{},0,L"without a choice of the user, no notification shows");
     HWND settings=openSettings(menu);
-    selectTab(settings,2);
+    selectTab(settings,3);
     chooseEntry(GetDlgItem(settings,NOTIFICATIONS_CTL),2);
     saveSettings(settings);
     until([&] {return menu.saved().style.notifications==ReadNotifications;},L"the choice is saved",8000);
@@ -1790,7 +1792,7 @@ void playerTile() {
     };
     const auto choose=[&](bool wanted) {
         const HWND settings=openSettings(menu);
-        selectTab(settings,2);
+        selectTab(settings,3);
         tick(settings,PLAYING_STYLE,wanted);
         saveSettings(settings);
         until([&] {return menu.saved().style.playing==wanted;},L"the choice is saved",8000);
@@ -1837,7 +1839,7 @@ void dialogTexts() {
         const wstring in=wstring(L" in ")+language;
         int measured=0;
         HWND settings=openSettings(menu);
-        for (int tab=0;tab<5;++tab) {
+        for (int tab=0;tab<6;++tab) {
             if (tab) nextTab(settings);
             measured+=textsFit(settings,L"tab "+std::to_wstring(tab+1)+L" of the settings"+in);
             const HWND arrows=FindWindowExW(GetDlgItem(settings,STYLE_TABS),nullptr,L"msctls_updown32",nullptr);
@@ -2148,7 +2150,7 @@ void backgroundBlur() {
     const auto soft=[&] {return sides() && !colourShows(beside,blue) && !colourShows(beside,red);};
     until(sharp,L"the menu shows the picture sharp",15000);
     HWND settings=openSettings(menu);
-    selectTab(settings,3);
+    selectTab(settings,4);
     expect(slide(GetDlgItem(settings,BLUR_CTL),VK_END)==100,L"the blur does not go up to 100");
     until(soft,L"the picture blurs behind the settings when the slider moves",15000);
     saveSettings(settings);
@@ -2156,7 +2158,7 @@ void backgroundBlur() {
     until(soft,L"the picture stays blurred once the settings are saved",15000);
     expect(menu.saved().style.blur==100,L"the blur was not saved");
     settings=openSettings(menu);
-    selectTab(settings,3);
+    selectTab(settings,4);
     expect(slide(GetDlgItem(settings,BLUR_CTL),VK_HOME)==0,L"the blur does not go down to zero");
     until(sharp,L"the picture comes back sharp when the slider is at zero",15000);
     press(settings,IDCANCEL);

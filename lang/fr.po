@@ -49,6 +49,9 @@ msgstr "Défilement horizontal"
 msgid "Tiles"
 msgstr "Tuiles"
 
+msgid "Live tiles"
+msgstr "Tuiles dynamiques"
+
 msgid "Background"
 msgstr "Arrière-plan"
 
