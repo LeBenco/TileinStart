@@ -2181,23 +2181,23 @@ Glimpse glimpse(HWND window) {
         RECT box{},again{};
         GetWindowRect(window,&now.window);
         const int kind=GetWindowRgnBox(window,&box);
+        now.visible=IsWindowVisible(window)!=FALSE;
+        now.alpha=255;
+        COLORREF key=0;
+        BYTE alpha=255;
+        DWORD flags=0;
+        if ((static_cast<DWORD>(GetWindowLongPtrW(window,GWL_EXSTYLE))&DWORD{WS_EX_LAYERED}) && GetLayeredWindowAttributes(window,&key,&alpha,&flags) &&
+            (flags&DWORD{LWA_ALPHA})) now.alpha=alpha;
         GetWindowRect(window,&again);
-        // It moved meanwhile: the place and the cut would not go together.
+        // It moved meanwhile: the place, the cut and the opacity would not go together.
         if (!EqualRect(&now.window,&again)) continue;
         now.cut=kind!=ERROR;
         if (now.cut) {
             now.seen=box;
             OffsetRect(&now.seen,now.window.left,now.window.top);
         }
-        break;
+        return now;
     }
-    now.visible=IsWindowVisible(window)!=FALSE;
-    COLORREF key=0;
-    BYTE alpha=255;
-    DWORD flags=0;
-    if ((static_cast<DWORD>(GetWindowLongPtrW(window,GWL_EXSTYLE))&DWORD{WS_EX_LAYERED}) && GetLayeredWindowAttributes(window,&key,&alpha,&flags) &&
-        (flags&DWORD{LWA_ALPHA})) now.alpha=alpha;
-    return now;
 }
 // Watches the window, without a pause, until it has stayed as wanted for a quarter of a second.
 // Gives each state it saw, in order.
