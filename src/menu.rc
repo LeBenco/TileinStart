@@ -140,12 +140,13 @@ BEGIN
  // Live tiles
  LTEXT "Notifications",-1,10,930,150,11
  COMBOBOX NOTIFICATIONS_CTL,174,928,150,80,CBS_DROPDOWNLIST | WS_TABSTOP
- CONTROL "",NOTIFICATIONS_NOTE,"SysLink",0,10,947,314,20
- CONTROL "", -1, "STATIC", SS_ETCHEDHORZ,10,972,314,1
- CONTROL "Show what is playing",PLAYING_STYLE,"BUTTON",BS_AUTOCHECKBOX | WS_TABSTOP,10,981,314,10
+ CONTROL "",NOTIFICATIONS_NOTE,"SysLink",0,10,944,314,17
+ CONTROL "", -1, "STATIC", SS_ETCHEDHORZ,10,966,314,1
+ CONTROL "Show what is playing",PLAYING_STYLE,"BUTTON",BS_AUTOCHECKBOX | WS_TABSTOP,10,973,314,10
+ LTEXT "The tile of a music or video player shows the cover and, if it is wide enough, the title and playback buttons.",-1,10,986,314,17
  // Only where Windows offers widgets.
- CONTROL "",WIDGETS_LINE,"STATIC",SS_ETCHEDHORZ,10,1000,314,1
- CONTROL "Widgets: right-click an empty place in the menu. <a>Find more widgets</a>",WIDGETS_NOTE,"SysLink",WS_TABSTOP,10,1009,314,20
+ CONTROL "",WIDGETS_LINE,"STATIC",SS_ETCHEDHORZ,10,1008,314,1
+ CONTROL "To add a widget, right-click an empty place in the menu. <a>Find more widgets in the Microsoft Store</a>",WIDGETS_NOTE,"SysLink",WS_TABSTOP,10,1015,314,17
 
  // Background
  LTEXT "Menu background",-1,10,1230,150,11

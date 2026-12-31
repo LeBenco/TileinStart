@@ -758,7 +758,8 @@ Tile savedTile(const Menu& menu,const wstring& id) {
     return *tile;
 }
 // Every text of a dialog fits the control that shows it. Measured in the font the dialogs are
-// made with, Segoe UI of 10 points. A box needs room for its mark, a button for its border.
+// made with, Segoe UI of 10 points. A box needs room for its mark, a button for its border. A
+// text goes on to other lines where its control has the height for them.
 // Returns how many texts were measured: a dialog where none is found was not looked at.
 int textsFit(HWND box,const wstring& where) {
     const int dpi=static_cast<int>(GetDpiForWindow(box));
@@ -774,6 +775,14 @@ int textsFit(HWND box,const wstring& where) {
         GetClassNameW(control,type,ARRAYSIZE(type));
         const auto style=static_cast<DWORD>(GetWindowLongPtrW(control,GWL_STYLE));
         int room=0;
+        bool wraps=false;
+        RECT need{},have{};
+        GetClientRect(control,&have);
+        if (!_wcsicmp(type,L"SysLink")) {
+            ++measured;
+            if (SendMessageW(control,LM_GETIDEALHEIGHT,static_cast<WPARAM>(have.right),0)>have.bottom) cut+=L" \""+textOf(control)+L"\" needs more lines;";
+            continue;
+        }
         if (!_wcsicmp(type,L"Button")) {
             const DWORD kind=style&BS_TYPEMASK;
             if (kind==BS_OWNERDRAW || kind==BS_GROUPBOX) continue;
@@ -781,13 +790,17 @@ int textsFit(HWND box,const wstring& where) {
         } else if (!_wcsicmp(type,L"Static")) {
             const DWORD kind=style&SS_TYPEMASK;
             if (kind!=SS_LEFT && kind!=SS_CENTER && kind!=SS_RIGHT) continue;
+            wraps=true;
         } else continue;
         const auto text=textOf(control);
         if (text.empty()) continue;
         ++measured;
-        RECT need{},have{};
         DrawTextW(dc,text.c_str(),-1,&need,DT_CALCRECT|DT_SINGLELINE);
-        GetClientRect(control,&have);
+        if (wraps && need.right>have.right && have.bottom>=2*need.bottom) {
+            need={0,0,have.right,0};
+            DrawTextW(dc,text.c_str(),-1,&need,DT_CALCRECT|DT_WORDBREAK);
+            if (need.bottom>have.bottom) cut+=L" \""+text+L"\" needs more lines;";
+        }
         if (need.right+room>have.right)
             cut+=L" \""+text+L"\" needs "+std::to_wstring(need.right+room)+L" pixels and has "+std::to_wstring(have.right)+L";";
     }
