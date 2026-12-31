@@ -899,6 +899,23 @@ static void checkScrolling() {
     // Scrolling down, the same groups keep their size and their column.
     const auto scrolled=Board::fitted(many,3,screen,-1,{true,false});
     assert(scrolled.step==downward.step && scrolled.limit>0 && scrolled.blocks.back().column==0);
+    // A menu that is resized keeps the size of its tiles, and shows more groups as it gets wider. A
+    // full screen shows four as soon as it can, with smaller tiles.
+    int shown=1;
+    for (int wide=470;wide<=2400;wide+=10) {
+        const auto steady=Board::fitted(six,3,{static_cast<float>(wide),800},-1,{true,false},true);
+        assert(steady.step==128 && steady.columns>=shown);
+        checkBoard(steady);
+        shown=steady.columns;
+    }
+    assert(shown>=4);
+    const auto filled=Board::fitted(six,3,{1500,800},-1,{true,false});
+    assert(filled.columns==4 && filled.step<128 && Board::fitted(six,3,{1500,800},-1,{true,false},true).columns<4);
+    // They still get smaller for one group to fit, or where the menu may not scroll.
+    assert(Board::fitted(six,3,{400,800},-1,{true,false},true).step<128);
+    const auto still=Board::fitted(many,3,{1500,800},-1,{false,false},true);
+    assert(still.limit<=0 && still.reach==0 && still.step<128);
+    checkBoard(still);
     // In the menu: the tiles follow the board sideways, and what passes under the side bar cannot be clicked.
     layout=Layout{};
     layout.groups=six;

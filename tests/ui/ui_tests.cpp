@@ -2418,7 +2418,8 @@ void menuSize() {
     const auto stands=[&](const RECT& wanted,const wstring& when) {
         RECT now{},window{};
         until([&] {now=menu.scene().menu;return alike(now,wanted);},L"the menu stands at "+text(wanted)+L" "+when,8000);
-        now=menu.settle().menu;
+        const auto drawn=menu.settle();
+        now=drawn.menu;
         GetWindowRect(menu.window,&window);
         expect(EqualRect(&now,&window) && alike(now,wanted),L"the window is at "+text(window)+L" "+when);
         RECT hidden{};
@@ -2427,6 +2428,11 @@ void menuSize() {
             expect(PtInRect(&hidden,at) || colourShows(at,colour),L"the menu is not drawn at "+std::to_wstring(at.x)+L","+std::to_wstring(at.y)+L" "+when);
         for (const POINT at:{POINT{now.right-1,now.top},POINT{now.right-1,now.bottom-1}})
             until([&] {return PtInRect(&hidden,at) || cornerDrawn(at);},wstring(L"the menu has ")+(full || !rounds?L"square":L"rounded")+L" corners "+when,3000);
+        // Tiles only get smaller on a full screen, to show four groups.
+        const RECT& tile=drawn.need(A1).r;
+        const wstring size=L"a tile is "+std::to_wstring(tile.right-tile.left)+L" wide "+when;
+        if (full) say(L"   "+size);
+        expect(full || std::abs(tile.right-tile.left-MulDiv(124,static_cast<int>(GetDpiForWindow(menu.window)),96))<=1,size);
         return now;
     };
     const auto pointer=[](POINT at,PCWSTR wanted,const wstring& what) {
@@ -2517,6 +2523,8 @@ void menuSize() {
     // Both sides of a centred menu move alike.
     pull({x+wide-3,y+2},{-40,30});
     now=stands({x+40,y+30,x+wide-40,y+high-30},L"once a corner of the centred menu is pulled");
+    pull({now.right-3,now.top+2},{work.right+2-now.right,work.top-2-now.top});
+    now=stands(work,L"once the centred menu is pulled to the corner");
     // Hidden and shown again, then full screen again: its size is kept for later.
     menu.front();
     input::key(VK_ESCAPE);

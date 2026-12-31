@@ -429,7 +429,7 @@ void requestSync() {
 constexpr UINT_PTR frameTimer=2,scrollTimer=1,fadeTimer=3,folderTimer=4;
 reorder::Board boardOf(const vector<Group>& groups) {
     const auto& style=currentStyle();
-    return reorder::Board::fitted(groups,style.columns,{width,height},-1,{style.scrollVertical,style.scrollHorizontal});
+    return reorder::Board::fitted(groups,style.columns,{width,height},-1,{style.scrollVertical,style.scrollHorizontal},!style.fullScreen);
 }
 constexpr double glideMs=170;
 struct Gesture {

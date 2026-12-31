@@ -278,8 +278,9 @@ struct Board {
 
     Board(const vector<Group>& groups,int perRow,float width,float height)
         : Board(groups,perRow,Gdiplus::SizeF(width,height),-1) {}
-    // "largest" caps the side of a tile: fitted() lowers it until the board fits.
-    Board(const vector<Group>& groups,int perRow,const Gdiplus::SizeF& size,int priority,Scroll way={},float largest=128.f,bool pack=false)
+    // "largest" caps the side of a tile: fitted() lowers it until the board fits. The tiles may get
+    // as small as "least" for four groups to stand side by side.
+    Board(const vector<Group>& groups,int perRow,const Gdiplus::SizeF& size,int priority,Scroll way={},float largest=128.f,bool pack=false,float least=80.f)
         : across(perRow),scroll(way),packed(pack),viewport(size),right(size.Width-12) {
         const auto width=size.Width;
         left=width>=700?86.f:62.f;
@@ -291,7 +292,7 @@ struct Board {
         if (columns<4) {
             const float available=(width-2*left-3*gap)/4;
             const float compact=std::floor((available+4)/cellsPerRow);
-            if (compact>=80.f) {
+            if (compact>=least) {
                 step=std::min(step,compact);
                 span=step*cellsPerRow-4;
                 columns=4;
@@ -316,18 +317,19 @@ struct Board {
     }
     // The board of the menu. Where the menu may not scroll down, what the columns cannot hold
     // is made to fit: the tiles get smaller until it does. If the smallest tiles are not enough,
-    // the groups give up their places and fill one column after another.
-    static Board fitted(const vector<Group>& groups,int perRow,const Gdiplus::SizeF& size,int priority,Scroll way) {
+    // the groups give up their places and fill one column after another. In a menu that is resized
+    // the tiles are steady: they do not follow its width, as long as one group fits.
+    static Board fitted(const vector<Group>& groups,int perRow,const Gdiplus::SizeF& size,int priority,Scroll way,bool steady=false) {
         constexpr float smallest=24;
         for (const bool pack:{false,true}) {
             for (float largest=128.f;;) {
-                Board board(groups,perRow,size,priority,way,largest,pack);
+                Board board(groups,perRow,size,priority,way,largest,pack,steady?largest:80.f);
                 if (way.vertical || board.limit<=0 || (pack && board.step<=smallest)) return board;
                 if (board.step<=smallest) break;
                 largest=board.step-2;
             }
         }
-        return Board(groups,perRow,size,priority,way,smallest,true);
+        return Board(groups,perRow,size,priority,way,smallest,true,steady?smallest:80.f);
     }
     // The groups of an open folder, with the tile size and width it may use.
     Board(const vector<Group>& groups,int perRow,float tileStep,const Gdiplus::SizeF& room)
