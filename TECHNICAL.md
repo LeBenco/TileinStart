@@ -66,7 +66,7 @@ The icon of a widget comes from the [manifest](https://learn.microsoft.com/windo
 
 A longer tile has room for a few lines. They come from the texts of the card, without its links and its title. Cards mark the title with [`$host.isHeaderSupported`](https://learn.microsoft.com/windows/apps/develop/widgets/widget-header-customization). The weather tile takes the picture and the temperature from the card of Microsoft's weather widget. If that card changes, the tile goes back to the fixed icon.
 
-A widget is 300 units wide in every size, so a larger size says more without showing it larger. In full, a tile takes the largest of the three sizes among those that it shows at the largest scale, within 5%. Two places each way and three places each way therefore show the same medium widget, 1.5 times larger in the second case. Two places across are at most 252 units, or 84% of the widget's own width. The window that an icon opens shows the large size at its own scale.
+A widget is 300 units wide in every size, so a larger size says more without showing it larger. In full, a tile takes the largest of the three sizes among those that it shows at the largest scale, within 5%. Two places each way and three places each way therefore show the same medium widget, 1.5 times larger in the second case. Two places across are at most 252 units, or 84% of the widget's own width. The window that an icon opens shows the size chosen for the tile, at its own scale. The lines of a longer icon tile still come from the large size, which says the most.
 
 The service also lists widgets that the Windows board draws on its own, from the provider `PeregrineWidgets`. It refuses them to other programs, so the menu leaves them out.
 

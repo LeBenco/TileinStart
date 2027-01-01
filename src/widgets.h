@@ -18,11 +18,12 @@ constexpr std::array<float,3> heights{146,304,462};
 // A widget that an application of this computer offers.
 struct Offer {
     wstring id,name;
+    vector<int> sizes; // Those that it has, as the places of their heights above, from the smallest.
 };
 // A widget that a tile shows.
 struct Choice {
     wstring id;
-    int size=0;       // 0 to 2: small, medium or large.
+    int size=0;       // The place of its height above.
     bool light=false; // It stands on a light ground.
     bool operator==(const Choice& other) const {return id==other.id && size==other.size && light==other.light;}
     bool operator<(const Choice& other) const {return std::tie(id,size,light)<std::tie(other.id,other.size,other.light);}
@@ -49,5 +50,7 @@ std::shared_ptr<const cards::Card> card(const Choice&); // Nothing until it is r
 // The first time, true while Windows is still answering: its service can take a second to start.
 bool available();
 vector<Offer> offers(); // Waits for the first reading.
+vector<int> sizes(const wstring& id); // Those of this widget. All of them until they are read.
+int nearest(const vector<int>& sizes,int wanted); // The one of these to use for the one wanted.
 void stop(); // Before the program ends.
 }

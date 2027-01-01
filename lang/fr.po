@@ -230,6 +230,18 @@ msgstr "Icône : un clic ouvre le widget"
 msgid "Full widget in the tile"
 msgstr "Widget complet dans la tuile"
 
+msgid "Size when opened"
+msgstr "Taille à l’ouverture"
+
+msgid "Small"
+msgstr "Petite"
+
+msgid "Medium"
+msgstr "Moyenne"
+
+msgid "Large"
+msgstr "Grande"
+
 msgid "Remove tile\tDel"
 msgstr "Retirer la tuile\tSuppr"
 

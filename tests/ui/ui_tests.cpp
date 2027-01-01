@@ -1950,11 +1950,23 @@ void widgetWindow() {
     open();
     menu.show();
     until([&] {return !opened() && menu.scene().visible;},L"the widget closes when another window comes to the front",8000);
+    // It opens in the size chosen.
+    HWND editor=openEditor(menu,widget.id);
+    chooseEntry(GetDlgItem(editor,WIDGET_SIZE),0);
+    press(editor,IDOK);
+    until([&] {return savedTile(menu,widget.id).opens==0;},L"the size of the widget is saved",8000);
+    menu.show();
+    open();
+    GetWindowRect(opened(),&r);
+    expect(std::abs(r.bottom-r.top-146*scale)<=1,L"the widget does not open in its small size");
+    menu.show();
     // In full, it takes two places across at least, and no window opens.
-    const HWND editor=openEditor(menu,widget.id),width=GetDlgItem(editor,WIDTH_CTL);
+    editor=openEditor(menu,widget.id);
+    const HWND width=GetDlgItem(editor,WIDTH_CTL);
     expect(IsDlgButtonChecked(editor,WIDGET_ICON)==BST_CHECKED && textOf(width)==L"1",L"a widget does not start as an icon on one place");
     SendMessageW(GetDlgItem(editor,WIDGET_FULL),BM_CLICK,0,0);
     until([&] {return textOf(width)==L"2" && textOf(GetDlgItem(editor,HEIGHT_CTL))==L"2";},L"a full widget takes two places each way",8000);
+    expect(!IsWindowEnabled(GetDlgItem(editor,WIDGET_SIZE)),L"a full widget lets the size of its window be chosen");
     replaceText(width,L"1");
     input::key(VK_TAB);
     until([&] {return textOf(width)==L"2";},L"a full widget keeps two places across",8000);

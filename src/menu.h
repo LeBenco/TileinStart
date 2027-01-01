@@ -77,6 +77,7 @@
 #define ABOUT_TILES 1080
 #define WIDGET_ICON 1081
 #define WIDGET_FULL 1082
+#define WIDGET_SIZE 1083
 #define ID_FRENCH 104
 #define ID_LOGO 105
 #define ID_EDIT_WIDGET 106

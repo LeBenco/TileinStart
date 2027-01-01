@@ -68,6 +68,7 @@ struct App {
     wstring id, name, link;
 };
 constexpr wchar_t widgetPrefix[]=L"widget:"; // Then the identifier that Windows 11 gives the widget.
+constexpr int largestWidget=2; // Widgets have up to three sizes: 0 is the small one and 1 the medium one.
 struct Tile {
     App app;
     wstring title, image;
@@ -81,6 +82,7 @@ struct Tile {
     int notifications=UseGlobal; // A folder adds up those of its tiles: it has no choice of its own.
     int playing=UseGlobal; // Same three values as trim. A folder does not show what its tiles play.
     bool full=false; // Of a widget: all of it in the tile, rather than an icon that opens it.
+    int opens=largestWidget; // The size that this icon opens.
     // While this tile is an open folder. A negative opacity follows the general setting.
     unsigned folderColor=0x100f12;
     int folderOpacity=-1;

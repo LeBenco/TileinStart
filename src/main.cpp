@@ -2194,6 +2194,8 @@ void readWidgets() {
     std::set<widgets::Choice> choices;
     eachTile([&](const Tile& tile,const Span& size) {
         if (auto choice=widgetOf(currentStyle(),tile,size)) choices.insert(std::move(*choice));
+        if (tile.full) return;
+        if (auto opened=widgetOf(currentStyle(),tile,{})) choices.insert(std::move(*opened));
     });
     widgets::show(choices);
 }
@@ -2357,10 +2359,10 @@ HMENU widgetList=nullptr;
 void listWidgets() {
     if (GetMenuItemCount(widgetList)) return;
     offeredWidgets.clear();
-    for (const auto& [id,title]:widgets::offers()) {
-        auto name=title;
+    for (const auto& offer:widgets::offers()) {
+        auto name=offer.name;
         for (size_t at=0;(at=name.find(L'&',at))!=wstring::npos;at+=2) name.insert(at,1,L'&');
-        const App app{widgetPrefix+id,title,{}};
+        const App app{widgetPrefix+offer.id,offer.name,{}};
         AppendMenuW(widgetList,layout.find(app.id)?MF_CHECKED|MF_GRAYED:MF_STRING,Widget+offeredWidgets.size(),name.c_str());
         offeredWidgets.push_back(app);
     }
@@ -2891,7 +2893,7 @@ void openPage(const wstring& address) {
 void placeOpened() {
     const auto card=cardOf(currentStyle(),widgetShown.tile,{});
     const RECT& room=IsRectEmpty(&workArea)?menuHome:workArea;
-    const float edge=FolderGrid::edge*dpi,tall=card?card->height:widgets::heights.back();
+    const float edge=FolderGrid::edge*dpi,tall=card?card->height:widgets::heights.at(static_cast<size_t>(widgetShown.tile.opens));
     const float left=static_cast<float>(room.left)+edge,top=static_cast<float>(room.top)+edge;
     const float right=static_cast<float>(room.right)-edge,bottom=static_cast<float>(room.bottom)-edge;
     const float scale=std::min({dpi,(right-left)/widgets::width,(bottom-top)/tall}),w=widgets::width*scale,h=tall*scale;

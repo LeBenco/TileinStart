@@ -113,6 +113,15 @@ vector<ComPtr<IWidgetDefinition>> definitions() {
 }
 // The board of Windows draws these widgets itself. Its service refuses them to any other program.
 bool reserved(const wstring& id) {return id.find(L"!!PeregrineWidgets!!")!=wstring::npos;}
+vector<int> sizesOf(IWidgetDefinition* definition) {
+    std::set<int> sizes;
+    for (const auto& capability:all(definition,&IWidgetDefinition::GetWidgetCapabilities)) {
+        WidgetSize size{};
+        check_hresult(capability->get_Size(&size));
+        sizes.insert(std::clamp(static_cast<int>(size),0,static_cast<int>(heights.size())-1));
+    }
+    return {sizes.begin(),sizes.end()};
+}
 // By name. When two have the same, the name of their application follows.
 vector<Offer> readOffers() {
     vector<Offer> all;
@@ -123,7 +132,7 @@ vector<Offer> readOffers() {
         if (reserved(id)) continue;
         ComPtr<IWidgetProviderDefinition> provider;
         check_hresult(definition->get_ProviderDefinition(&provider));
-        all.push_back({std::move(id),text(definition.Get(),&IWidgetDefinition::get_DisplayTitle)});
+        all.push_back({std::move(id),text(definition.Get(),&IWidgetDefinition::get_DisplayTitle),sizesOf(definition.Get())});
         providers.push_back(text(provider.Get(),&IWidgetProviderDefinition::get_DisplayName));
         ++uses[all.back().name];
     }
@@ -204,14 +213,7 @@ private:
     void connect() {
         if (host) return;
         sizes.clear();
-        for (const auto& definition:definitions()) {
-            auto& known=sizes[text(definition.Get(),&IWidgetDefinition::get_Id)];
-            for (const auto& capability:all(definition.Get(),&IWidgetDefinition::GetWidgetCapabilities)) {
-                WidgetSize size{};
-                check_hresult(capability->get_Size(&size));
-                known.insert(static_cast<int>(size));
-            }
-        }
+        for (const auto& definition:definitions()) sizes[text(definition.Get(),&IWidgetDefinition::get_Id)]=sizesOf(definition.Get());
         ComPtr<IUnknown> object;
         ComPtr<IWidgetHost> service;
         check_hresult(CoCreateInstance(hostClass,nullptr,CLSCTX_LOCAL_SERVER,IID_PPV_ARGS(&object)));
@@ -238,16 +240,14 @@ private:
         shown.push_back(std::move(one));
     }
     static void forget(const Shown& one) {one.widget->remove_WidgetUpdated(one.token);}
-    // The size asked for, or the nearest one that the widget has. Nothing for an unknown widget.
+    // Nothing for an unknown widget.
     std::optional<int> fitting(const Choice& choice) const {
         const auto known=sizes.find(choice.id);
         if (known==sizes.end() || known->second.empty()) return {};
-        const auto larger=known->second.upper_bound(choice.size);
-        const int size=larger==known->second.begin()?*larger:*std::prev(larger);
-        return std::clamp(size,0,static_cast<int>(heights.size())-1);
+        return nearest(known->second,choice.size);
     }
     ComPtr<IWidgetHost> host;
-    std::map<wstring,std::set<int>> sizes; // Of every widget of this computer.
+    std::map<wstring,vector<int>> sizes; // Of every widget of this computer.
     vector<Shown> shown;
 };
 
@@ -465,6 +465,15 @@ vector<Offer> offers() {
     listed.wait(5000);
     const std::lock_guard lock(gate);
     return offered;
+}
+vector<int> sizes(const wstring& id) {
+    const std::lock_guard lock(gate);
+    const auto offer=std::find_if(offered.begin(),offered.end(),[&](const Offer& each) {return each.id==id;});
+    return offer==offered.end() || offer->sizes.empty()?vector<int>{0,1,2}:offer->sizes;
+}
+int nearest(const vector<int>& sizes,int wanted) {
+    const auto larger=std::upper_bound(sizes.begin(),sizes.end(),wanted);
+    return larger==sizes.begin()?*larger:*std::prev(larger);
 }
 void stop() {
     if (stopping) stopping.SetEvent();

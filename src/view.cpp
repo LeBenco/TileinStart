@@ -222,8 +222,9 @@ std::optional<widgets::Choice> widgetOf(const Appearance& a,const Tile& t,Span s
     if (!t.widget()) return {};
     auto id=t.app.id.substr(wcslen(widgetPrefix));
     if (t.full) return widgets::Choice{std::move(id),widgetSize(size),isLight(groundOf(a,t))};
-    // It opens in its largest size, on the ground of an open folder.
-    return widgets::Choice{std::move(id),static_cast<int>(widgets::heights.size())-1,isLight(folderFill(a))};
+    // It opens on the ground of an open folder. A longer tile takes its lines from the largest
+    // size, which says the most.
+    return widgets::Choice{std::move(id),size.across==size.down?t.opens:largestWidget,isLight(folderFill(a))};
 }
 std::shared_ptr<const cards::Card> cardOf(const Appearance& a,const Tile& t,Span size) {
     const auto choice=widgetOf(a,t,size);
@@ -559,7 +560,7 @@ int sliderId(LPARAM control) {
 const DRAWITEMSTRUCT* drawItem(LPARAM item) {
     return reinterpret_cast<const DRAWITEMSTRUCT*>(item);
 }
-void fillModes(HWND cb,int mode,bool inherit,std::initializer_list<std::pair<PCWSTR,int>> choices) {
+void fillModes(HWND cb,int mode,bool inherit,const vector<std::pair<PCWSTR,int>>& choices) {
     ComboBox_ResetContent(cb);
     auto add=[&](PCWSTR text,int value) {
         const int index=ComboBox_AddString(cb,text);
@@ -1216,6 +1217,16 @@ struct Editor {
         show(HEIGHT_SPIN,copy.height);
     }
 
+    // The sizes of a widget that its icon can open.
+    void loadOpened(HWND h) const {
+        const std::array<PCWSTR,3> names{tr(L"Small"),tr(L"Medium"),tr(L"Large")};
+        const auto sizes=widgets::sizes(copy.app.id.substr(wcslen(widgetPrefix)));
+        vector<std::pair<PCWSTR,int>> choices;
+        choices.reserve(sizes.size());
+        for (const int size:sizes) choices.emplace_back(names.at(static_cast<size_t>(size)),size);
+        fillModes(GetDlgItem(h,WIDGET_SIZE),widgets::nearest(sizes,copy.opens),false,choices);
+    }
+
     // The icon the tile had before anyone changed it.
     bool defaultIcon() const {
         return original.empty()?copy.image.empty():same(copy.image,original) && !copy.imageIndex;
@@ -1286,6 +1297,7 @@ struct Editor {
         if (copy.opacity<0) copy.color=style.tileColor;
         loadTransparency(h);
         CheckRadioButton(h,WIDGET_ICON,WIDGET_FULL,copy.full?WIDGET_FULL:WIDGET_ICON);
+        if (copy.widget()) loadOpened(h);
         if (copy.scale) copy.scale=std::clamp(copy.scale,20,zoomLimit(copy));
         loadSize(h);
         fitZoom(h);
@@ -1320,6 +1332,7 @@ struct Editor {
     void refreshControls(HWND h) const {
         EnableWindow(GetDlgItem(h,DEFAULT_BG),copy.opacity>=0 || !color.valid);
         EnableWindow(GetDlgItem(h,DEFAULT_ZOOM),copy.scale!=0);
+        EnableWindow(GetDlgItem(h,WIDGET_SIZE),!copy.full);
         CheckDlgButton(h,TRIM_TILE,copy.trim==UseGlobal?BST_INDETERMINATE:copy.trim?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(h,PLATE_TILE,copy.replacePlate==UseGlobal?BST_INDETERMINATE:copy.replacePlate?BST_CHECKED:BST_UNCHECKED);
         CheckDlgButton(h,PLAYING_TILE,copy.playing==UseGlobal?BST_INDETERMINATE:copy.playing?BST_CHECKED:BST_UNCHECKED);
@@ -1503,6 +1516,10 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
             t.full=LOWORD(wp)==WIDGET_FULL;
             if (t.width<e->narrowest()) resize(t,{narrowestWidget,std::max(t.height,narrowestWidget)},singleZoom(t));
             e->loadSize(h);
+            break;
+        case WIDGET_SIZE:
+            if (HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
+            t.opens=selectedMode(h,WIDGET_SIZE);
             break;
         case WIDTH_CTL: case HEIGHT_CTL: {
             // A field left on anything but a size gets the size in use back.

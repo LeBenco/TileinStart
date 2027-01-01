@@ -139,7 +139,10 @@ void run() {
         pages+=page;
         const bool icon=picture(newTile({widgetPrefix+offer.id,offer.name,{}}))!=nullptr;
         icons+=icon;
-        say(L"  "+offer.name+(icon?L": icon":L": no icon")+(shown?L", card, "+std::to_wstring(pixels)+L" pixels"+(page?L", page":L""):L", no card")+L"\t"+offer.id);
+        wstring sizes;
+        for (const int size:offer.sizes) sizes+=L" "+std::to_wstring(size);
+        expect(!sizes.empty(),L"a widget has no size");
+        say(L"  "+offer.name+L": sizes"+sizes+(icon?L", icon":L", no icon")+(shown?L", card, "+std::to_wstring(pixels)+L" pixels"+(page?L", page":L""):L", no card")+L"\t"+offer.id);
     }
     const auto readable=given(middle);
     say(std::to_wstring(readable)+L" cards, "+std::to_wstring(pages)+L" that open a page, "+std::to_wstring(icons)+L" icons");

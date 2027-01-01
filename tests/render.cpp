@@ -2494,7 +2494,11 @@ static void checkWidgets() {
     }
     for (const char* broken:{"","<svg","<svg xmlns='http://www.w3.org/2000/svg'><rect","words"}) assert(!tis::picture(std::string(broken)));
 
-    // The tile. Its icon opens the largest size, on the ground of an open folder.
+    // A widget takes the size wanted, or the nearest one that it has. All until they are known.
+    assert(widgets::nearest({0,1,2},1)==1 && widgets::nearest({0,2},1)==0 && widgets::nearest({1,2},0)==1 && widgets::nearest({0},2)==0);
+    assert((widgets::sizes(L"Unknown")==vector<int>{0,1,2}));
+
+    // The tile. Its icon opens the size chosen, on the ground of an open folder.
     Appearance style;
     style.labels=Always;
     Tile tile;
@@ -2506,7 +2510,10 @@ static void checkWidgets() {
     tile.app.id=L"widget:Weather";
     assert(!cardOf(style,tile,{2,2}) && TileTip::text(style,tile)==L"Forecast");
     const auto asks=[&](Span size,int widget,bool light) {return widgetOf(style,tile,size)==widgets::Choice{L"Weather",widget,light};};
-    assert(asks({1,1},2,false));
+    assert(asks({1,1},largestWidget,false));
+    tile.opens=0;
+    assert(asks({1,1},0,false) && asks({3,3},0,false) && asks({3,1},largestWidget,false));
+    tile.opens=largestWidget;
     style.folderColor=0xffffff;
     style.folderOpacity=100;
     assert(asks({1,1},2,true) && asks({3,3},2,true));
