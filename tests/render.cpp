@@ -2515,7 +2515,8 @@ static void checkWidgets() {
     tile.opens=0;
     assert(asks({1,1},0,false) && asks({3,3},0,false) && asks({3,1},largestWidget,false));
     tile.app.id=L"widget:App!!Widgets!!WeatherWidget";
-    assert(widgetOf(style,tile,{1,1})->size==0 && widgetOf(style,tile,{3,3})->size==largestWidget);
+    const auto weather=[&](Span size,int widget) {return widgetOf(style,tile,size)==widgets::Choice{tile.app.id.substr(7),widget,false};};
+    assert(weather({1,1},0) && weather({3,3},largestWidget));
     tile.app.id=L"widget:Weather";
     tile.opens=largestWidget;
     style.folderColor=0xffffff;
