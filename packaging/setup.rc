@@ -1,13 +1,44 @@
 // Resources of the setup program. packaging\pack.cmd copies the package and its certificate to
 // build\setup, then compiles this file from the root of the project with the version of the
 // package: VERSION_NUMBERS as 1,2,3,4 and VERSION_TEXT as 1.2.3.4.
-#include <winver.h>
+#include <windows.h>
+#include <commctrl.h>
+#include "setup.h"
 #define QUOTED_(value) #value
 #define QUOTED(value) QUOTED_(value)
 
 1 ICON "assets\\TileinStart.ico"
 1 RCDATA "build\\setup\\package.msix"
 2 RCDATA "build\\setup\\certificate.cer"
+
+// The layout of the first installer of Tile in Start, adapted from the one of FileSpacer. The
+// pages share this window: setup.cpp gives their texts and shows what each one needs. The text of
+// a page and the white panel come last, which puts them under the controls that stand on them.
+SETUP_DIALOG DIALOGEX 0,0,439,228
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+EXSTYLE WS_EX_APPWINDOW
+FONT 8, "MS Shell Dlg"
+BEGIN
+ CONTROL "",SETUP_LOGO,"STATIC",SS_ICON | SS_CENTERIMAGE,0,28,109,76
+ CTEXT "Tile in Start",SETUP_NAME,2,112,105,22,SS_NOPREFIX
+ CTEXT "",SETUP_CAPTION,6,136,97,28,SS_NOPREFIX
+ LTEXT "",SETUP_HEADING,124,8,300,16,SS_NOPREFIX
+ LTEXT "",SETUP_SUBHEADING,124,27,300,12,SS_NOPREFIX
+ AUTORADIOBUTTON "",SETUP_ONCE,139,48,285,12,WS_GROUP | WS_TABSTOP
+ AUTORADIOBUTTON "",SETUP_ALWAYS,139,66,285,14
+ LTEXT "",SETUP_NEWS_TITLE,124,86,300,10,SS_NOPREFIX | WS_GROUP
+ EDITTEXT SETUP_NEWS,124,100,300,84,ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | NOT WS_BORDER | WS_TABSTOP,WS_EX_CLIENTEDGE
+ LTEXT "",SETUP_STATUS,124,46,300,10,SS_NOPREFIX
+ CONTROL "",SETUP_PROGRESS,PROGRESS_CLASS,0,124,59,300,11
+ EDITTEXT SETUP_DETAILS,124,78,300,106,ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | NOT WS_BORDER | WS_TABSTOP,WS_EX_CLIENTEDGE
+ CONTROL "",-1,"STATIC",SS_ETCHEDHORZ,0,193,439,1
+ LTEXT "",SETUP_VERSION,7,207,180,12,SS_NOPREFIX
+ PUSHBUTTON "",SETUP_BACK,232,204,60,16,WS_GROUP
+ DEFPUSHBUTTON "",IDOK,294,204,60,16
+ PUSHBUTTON "",IDCANCEL,370,204,60,16
+ LTEXT "",SETUP_BODY,124,50,300,134,SS_NOPREFIX | WS_CLIPSIBLINGS
+ CONTROL "",SETUP_PANEL,"STATIC",SS_LEFT | WS_CLIPSIBLINGS,109,0,330,193
+END
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION VERSION_NUMBERS

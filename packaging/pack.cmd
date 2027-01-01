@@ -57,6 +57,6 @@ copy /y "%PACKAGE%" build\setup\package.msix >nul || exit /b 7
 copy /y out\TileinStart-devcert.cer build\setup\certificate.cer >nul || exit /b 7
 set "SETUP=out\TileinStart_%VERSION%_%ARCH%_setup.exe"
 rc /nologo /c65001 /d VERSION_NUMBERS=%VERSION:.=,% /d VERSION_TEXT=%VERSION% /fo build\setup\setup.res packaging\setup.rc || exit /b 8
-cl /nologo /std:c++17 /await /utf-8 /EHsc /W4 /O1 /MT /Gy /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DPACKAGE_VERSION=%VERSION% /Fo:build\setup\ packaging\setup.cpp build\setup\setup.res /Fe:%SETUP% /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED "/MANIFESTUAC:level='asInvoker' uiAccess='false'" windowsapp.lib crypt32.lib user32.lib shell32.lib ole32.lib advapi32.lib || exit /b 9
+cl /nologo /std:c++17 /await /utf-8 /EHsc /W4 /O1 /MT /Gy /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DPACKAGE_VERSION=%VERSION% /Fo:build\setup\ packaging\setup.cpp build\setup\setup.res /Fe:%SETUP% /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED "/MANIFESTUAC:level='asInvoker' uiAccess='false'" windowsapp.lib crypt32.lib user32.lib shell32.lib ole32.lib advapi32.lib gdi32.lib comctl32.lib || exit /b 9
 echo OK - %SETUP%
 endlocal

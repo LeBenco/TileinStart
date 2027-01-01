@@ -2465,6 +2465,12 @@ void adoptLogin() {
     signin::turn(true);
     RegDeleteKeyValueW(HKEY_CURRENT_USER,runKey,runName);
 }
+void sayNotRegistered() {
+    MessageBoxW(settings,update::packaged() && signin::task()==signin::Task::Refused?
+        tr(L"The menu was changed for this session only. Tile in Start is turned off in the startup apps of Windows. Turn it on there: Settings > Apps > Startup."):
+        tr(L"The menu was changed for this session only. Unable to change what starts when you sign in."),
+        L"Tile in Start",MB_ICONWARNING);
+}
 bool switchStart() {
     const bool registered=configureLogin(!customStart);
     if (fade.open) hideMenu();
@@ -2475,10 +2481,7 @@ bool switchStart() {
         buttonOK=false;
         forgetFrame();
     } else enableStart();
-    if (!registered) MessageBoxW(settings,update::packaged() && signin::task()==signin::Task::Refused?
-        tr(L"The menu was changed for this session only. Tile in Start is turned off in the startup apps of Windows. Turn it on there: Settings > Apps > Startup."):
-        tr(L"The menu was changed for this session only. Unable to change what starts when you sign in."),
-        L"Tile in Start",MB_ICONWARNING);
+    if (!registered) sayNotRegistered();
     return customStart;
 }
 // The settings in progress are saved first: this program is closed to be replaced. It comes
@@ -3522,6 +3525,8 @@ int application(HINSTANCE instance, PCWSTR args) {
     players::watch(hwnd,playersRead);
     widgets::watch(hwnd,widgetsRead);
     if (packaged && !lab) adoptLogin();
+    // Chosen in the setup program, which cannot turn on the startup task of a package itself.
+    if (options.find(L"--sign-in")!=wstring::npos && !configureLogin(true)) sayNotRegistered();
     if (hidden || lab || startsAtLogin()) enableStart();
     if (lab && !hidden) showMenu(false);
     else if (!hidden || about) showSettings(about);

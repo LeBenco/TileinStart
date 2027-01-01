@@ -20,7 +20,9 @@ Setup includes Tile in Start’s own self-signed certificate. See the [technical
 
 ### Switch menus
 
-Setup opens **Tile in Start settings**. Choose **Turn on Tile in Start** to use the Start button and the Windows key for your tiles. Tile in Start will start silently when you sign in.
+Setup asks when to use the Start button and the Windows key for your tiles. **For this session only** stops when you sign out. With **Now and every time I sign in**, Tile in Start also starts silently when you sign in. Updates keep your choice.
+
+If Tile in Start is off, launch it to open its settings, then choose **Turn on Tile in Start**. It will then start at every sign-in.
 
 To switch back, click the sliders above the gear or launch Tile in Start again. Choose **Use the Windows menu**, then close the settings to quit. This also turns off automatic startup. Switching menus takes effect immediately, even if you click **Cancel**.
 

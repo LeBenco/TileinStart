@@ -8,7 +8,11 @@ The [setup program](packaging/setup.cpp) contains the x64 MSIX package and the p
 
 **Trust applies to the whole computer.** Windows will accept other packages signed with the same certificate. Only approve it if you trust the publisher. The SHA-1 thumbprint shown by setup for the project’s signing certificate is `8506E69A9C96FD3C2FC9E99FDA620B98D0884E4A`.
 
-If the certificate is missing from the computer’s **Trusted People** store, setup asks for permission. Only adding the certificate requires administrator rights. Setup then closes any running copy of the package, installs or updates it for the current user and starts the app. Updates using the same trusted certificate skip the prompt.
+If the certificate is missing from the computer’s **Trusted People** store, setup asks for permission. Only adding the certificate requires administrator rights. Setup then closes any running copy of the package and installs or updates it for the current user. Updates using the same trusted certificate skip the prompt.
+
+After a first installation, setup starts the app in the background. After an update, the app is as it was before: in the background, with its settings open, or closed.
+
+With `--quiet`, setup shows no window, asks nothing and starts nothing. Its exit code is 0 when the package is installed, 1 when it is not, and 3 when the certificate is not trusted yet. `--trust`, run as administrator, adds the certificate and does nothing else.
 
 On Windows 10 versions 1809 through 1909, enable **Sideload apps** under **Settings → Update & Security → For developers** first. Windows or antivirus software may flag the unfamiliar installer.
 
@@ -74,7 +78,7 @@ The image is Windows 11 on ARM, so the app runs under x64 emulation. The test do
 
 A newly generated certificate has its own thumbprint, even with the same publisher name. Compare the certificate exported by the script with the signer of the MSIX, especially if several certificates match. A test machine must trust that specific certificate to install the local package. Reuse the same signing key when testing updates.
 
-The manifest supplies the version and architecture for the MSIX and setup filenames. The package includes a second copy of the executable under `signin\` so [the startup task](src/signin.cpp) can launch it silently. Standalone builds use the current user’s Run key with `--hidden` instead.
+The manifest supplies the version and architecture for the MSIX and setup filenames. The package includes a second copy of the executable under `signin\` so [the startup task](src/signin.cpp) can launch it silently. Standalone builds use the current user’s Run key with `--hidden` instead. Only the app itself can turn its startup task on: setup starts it with `--hidden --sign-in` when you choose every sign-in.
 
 ### VM tests
 
