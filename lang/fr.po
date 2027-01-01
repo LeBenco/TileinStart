@@ -442,18 +442,6 @@ msgstr "Menu Démarrer en tuiles"
 msgid "<a>GNU GPL 3 license</a>"
 msgstr "<a>Licence GNU GPL 3</a>"
 
-msgid "Title"
-msgstr "Titre"
-
-msgid "Artist"
-msgstr "Artiste"
-
-msgid "Now playing"
-msgstr "Lecture en cours"
-
-msgid "Widgets"
-msgstr "Widgets"
-
 msgid "<a>Tile in Start on GitHub</a>"
 msgstr "<a>Tile in Start sur GitHub</a>"
 
