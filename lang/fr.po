@@ -421,8 +421,23 @@ msgstr "Le menu a été changé pour cette session seulement. Tile in Start est 
 msgid "About"
 msgstr "À propos"
 
-msgid "<a>GNU General Public License, version 3</a>"
-msgstr "<a>Licence publique générale GNU, version 3</a>"
+msgid "Start menu with tiles"
+msgstr "Menu Démarrer en tuiles"
+
+msgid "<a>GNU GPL 3 license</a>"
+msgstr "<a>Licence GNU GPL 3</a>"
+
+msgid "Title"
+msgstr "Titre"
+
+msgid "Artist"
+msgstr "Artiste"
+
+msgid "Now playing"
+msgstr "Lecture en cours"
+
+msgid "Widgets"
+msgstr "Widgets"
 
 msgid "<a>Tile in Start on GitHub</a>"
 msgstr "<a>Tile in Start sur GitHub</a>"

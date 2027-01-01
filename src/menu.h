@@ -73,6 +73,8 @@
 #define FULL_SCREEN 1076
 #define ACROSS_CTL 1077
 #define DOWN_CTL 1078
+#define ABOUT_CAPTION 1079
+#define ABOUT_TILES 1080
 #define ID_FRENCH 104
 #define ID_LOGO 105
 #define ID_EDIT_WIDGET 106

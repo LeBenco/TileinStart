@@ -1218,7 +1218,7 @@ void settingsTabs() {
     until([&] {return shown()==8;},L"the fifth tab shows the background settings alone",8000);
     nextTab(settings);
     until([&] {return shown()==0 && IsWindowVisible(GetDlgItem(settings,LOGO)) && IsWindowVisible(GetDlgItem(settings,SOURCE_LINK));},L"the last tab shows what the program is",8000);
-    expect(textOf(GetDlgItem(settings,ABOUT_COPYRIGHT)).find(L"Benco")!=wstring::npos && textOf(GetDlgItem(settings,ABOUT_NAME)).find(L'.')!=wstring::npos,L"the version or the copyright is missing");
+    expect(textOf(GetDlgItem(settings,ABOUT_COPYRIGHT)).find(L"Benco")!=wstring::npos && textOf(GetDlgItem(settings,ABOUT_COPYRIGHT)).find(L'.')!=wstring::npos && IsWindowVisible(GetDlgItem(settings,ABOUT_TILES)),L"the version or the copyright is missing");
     expect(textOf(GetDlgItem(settings,UPDATE_STATUS)).empty() && IsWindowEnabled(GetDlgItem(settings,UPDATE_ACTION)),L"a test profile looked for a new version");
     tick(settings,UPDATE_WEEKLY,true);
     selectTab(settings,2);

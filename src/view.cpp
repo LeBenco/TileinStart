@@ -678,8 +678,8 @@ struct StyleEditor {
         font.lfWeight=FW_SEMIBOLD;
         nameFont.reset(CreateFontIndirectW(&font));
         SendDlgItemMessageW(h,ABOUT_NAME,WM_SETFONT,reinterpret_cast<WPARAM>(nameFont.get()),FALSE);
-        SetDlgItemTextW(h,ABOUT_NAME,(L"Tile in Start "+update::text(update::current())).c_str());
-        SetDlgItemTextW(h,ABOUT_COPYRIGHT,(L"Copyright "+update::copyright()).c_str());
+        SetDlgItemTextW(h,ABOUT_NAME,L"Tile in Start");
+        SetDlgItemTextW(h,ABOUT_COPYRIGHT,(L"Version "+update::text(update::current())+L"\nCopyright "+update::copyright()).c_str());
         showUpdate(h);
     }
     void drawLogo(const DRAWITEMSTRUCT& d) const {
@@ -690,6 +690,43 @@ struct StyleEditor {
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
         const auto side=static_cast<int>(std::min(d.rcItem.right-d.rcItem.left,d.rcItem.bottom-d.rcItem.top));
         g.DrawImage(logo.get(),Rect(d.rcItem.left,d.rcItem.top,side,side));
+    }
+    // A piece of the menu: a tile for each thing that tiles can show of their applications.
+    static void drawLiveTiles(const DRAWITEMSTRUCT& d) {
+        constexpr float side=92,gap=8,margin=12,width=4*side+3*gap+2*margin;
+        FillRect(d.hDC,&d.rcItem,GetSysColorBrush(COLOR_3DFACE));
+        Graphics g(d.hDC);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(textSmoothing());
+        const float scale=static_cast<float>(d.rcItem.right)/width,height=static_cast<float>(d.rcItem.bottom)/scale;
+        g.ScaleTransform(scale,scale);
+        box(g,{0,0,width,height},background);
+        Appearance style;
+        style.labels=Always;
+        float x=margin;
+        const auto show=[&](const wstring& caption,const wstring& title,PCWSTR sign,unsigned color,Span size,const Notice& notice) {
+            constexpr int length=64;
+            const auto icon=std::make_shared<Bitmap>(length,length,PixelFormat32bppPARGB);
+            Graphics picture(icon.get());
+            picture.SetTextRenderingHint(TextRenderingHintAntiAlias);
+            const Font signs(L"Segoe MDL2 Assets",length,FontStyleRegular,UnitPixel);
+            const SolidBrush white(Color(255,255,255));
+            picture.DrawString(sign,-1,&signs,PointF(0,0),StringFormat::GenericTypographic(),&white);
+            Tile tile{{},title,{}};
+            tile.color=color;
+            tile.opacity=100;
+            const RectF area(x,margin,static_cast<float>(size.across)*(side+gap)-gap,side);
+            drawTile(g,style,tile,icon,area,false,false,size,TilePart::Whole,notice);
+            label(g,caption,{area.X,area.GetBottom(),area.Width,height-area.GetBottom()},13,ink,false,true);
+            x=area.GetRight()+gap;
+        };
+        Notice mail,music;
+        mail.count=3;
+        mail.color=0x0084ff;
+        music.track=std::make_shared<players::Track>(players::Track{{},tr(L"Title"),tr(L"Artist"),{},true,true,true});
+        show(tr(L"Notifications"),{},L"\xE715",0x253a63,{},mail);
+        show(tr(L"Now playing"),{},L"\xE8D6",0x0078d4,{2,1},music);
+        show(tr(L"Widgets"),L"21°",L"\xE706",0x4b7a91,{},{});
     }
     static void showUpdate(HWND h) {
         using update::Step;
@@ -915,6 +952,15 @@ INT_PTR CALLBACK appearance(HWND h,UINT m,WPARAM wp,LPARAM lp) {
     if (m==WM_DRAWITEM && wp==LOGO && lp) {
         e->drawLogo(*drawItem(lp));
         return TRUE;
+    }
+    if (m==WM_DRAWITEM && wp==ABOUT_TILES && lp) {
+        StyleEditor::drawLiveTiles(*drawItem(lp));
+        return TRUE;
+    }
+    if (m==WM_CTLCOLORSTATIC && GetDlgCtrlID(reinterpret_cast<HWND>(lp))==ABOUT_CAPTION) {
+        SetTextColor(reinterpret_cast<HDC>(wp),GetSysColor(COLOR_GRAYTEXT));
+        SetBkColor(reinterpret_cast<HDC>(wp),GetSysColor(COLOR_3DFACE));
+        return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_3DFACE));
     }
     if (m==WM_DRAWITEM && lp) {
         const auto choice=e->owner(wp);
