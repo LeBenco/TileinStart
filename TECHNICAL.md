@@ -62,7 +62,11 @@ Run these commands from the repository root in Command Prompt.
 
 `build.cmd` compiles the description with `midlrt` into `build\widgets`: a C++ header, and the `Microsoft.Windows.Widgets.winmd` file that `pack.cmd` adds to the package. The manifest declares its interfaces so that Windows can carry calls to the widget service. The service refuses programs without a package, so the standalone executable never contacts it. The app draws the cards itself in [card.cpp](src/card.cpp).
 
-A widget is 300 units wide in every size, so a larger size says more without showing it larger. A tile takes the largest of the three sizes among those that it shows at the largest scale, within 5%. Two places each way and three places each way therefore show the same medium widget, 1.5 times larger in the second case. Two places across are at most 252 units, or 84% of the widget's own width.
+The icon of a widget comes from the [manifest](https://learn.microsoft.com/windows/apps/develop/widgets/widget-provider-manifest) of the package that offers it. Many icons are SVG files. [svg.cpp](src/svg.cpp) draws them with Direct2D, which Windows loads only for the first one. It draws the [shapes and gradients](https://learn.microsoft.com/windows/win32/direct2d/svg-support) that icons use, but not text. An icon that cannot be read is replaced with the first letter of the widget's name.
+
+A longer tile has room for a few lines. They come from the texts of the card, without its links and its title. Cards mark the title with [`$host.isHeaderSupported`](https://learn.microsoft.com/windows/apps/develop/widgets/widget-header-customization). The weather tile takes the picture and the temperature from the card of Microsoft's weather widget. If that card changes, the tile goes back to the fixed icon.
+
+A widget is 300 units wide in every size, so a larger size says more without showing it larger. In full, a tile takes the largest of the three sizes among those that it shows at the largest scale, within 5%. Two places each way and three places each way therefore show the same medium widget, 1.5 times larger in the second case. Two places across are at most 252 units, or 84% of the widget's own width. The window that an icon opens shows the large size at its own scale.
 
 The service also lists widgets that the Windows board draws on its own, from the provider `PeregrineWidgets`. It refuses them to other programs, so the menu leaves them out.
 
@@ -70,7 +74,7 @@ The service also lists widgets that the Windows board draws on its own, from the
 
 An update of Windows or of its widget service can change this interface. The [widgets.yml](.github/workflows/widgets.yml) workflow checks it every week on GitHub's Windows 11 image, and whenever the widget code changes. GitHub rebuilds that image about once a week with the latest updates.
 
-[widget_tests.cpp](tests/widgets/widget_tests.cpp) uses the app's own widget code with the widgets installed on the machine. It lists them, reads and draws their cards, resizes them, finds them again as a new start would, waits for an update and gives them back to Windows. [Run-WidgetTests.ps1](tests/widgets/Run-WidgetTests.ps1) installs the package, runs the test with its identity, then removes everything. Its report gives the versions of Windows and of the widget service. The run fails with **Widgets broken** when the widgets no longer work, or **Widgets not tested** when the image offers no way to check them.
+[widget_tests.cpp](tests/widgets/widget_tests.cpp) uses the app's own widget code with the widgets installed on the machine. It lists them, reads their icons, reads and draws their cards, resizes them, finds them again as a new start would, waits for an update and gives them back to Windows. [Run-WidgetTests.ps1](tests/widgets/Run-WidgetTests.ps1) installs the package, runs the test with its identity, then removes everything. Its report gives the versions of Windows and of the widget service. The run fails with **Widgets broken** when the widgets no longer work, or **Widgets not tested** when the image offers no way to check them.
 
 The image is Windows 11 on ARM, so the app runs under x64 emulation. The test does not open the menu or cover preview builds of Windows. To run it on a test machine, use `build.cmd widgets`, then `packaging\pack.cmd`, and start the script as an administrator.
 

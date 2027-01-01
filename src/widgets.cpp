@@ -1,17 +1,20 @@
 #include "widgets.h"
 #include "download.h"
+#include "icon_core.h"
 #include "update.h"
 #include "waiting.h"
 #include <roapi.h>
+#include <appmodel.h>
 #include <widgets_host.h>
 #include <wrl/client.h>
 #include <wrl/event.h>
 #include <wrl/implements.h>
+#include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Security.Cryptography.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <mutex>
-#include <optional>
 
 namespace tis::widgets {
 namespace {
@@ -417,6 +420,34 @@ void rest() {
 void take() {
     const std::lock_guard lock(gate);
     current=published;
+}
+// The manifest of a package describes its widgets, each with an icon:
+// https://learn.microsoft.com/windows/apps/develop/widgets/widget-provider-manifest
+std::optional<Logo> logo(const wstring& id) {
+    using namespace winrt::Windows::Data::Xml::Dom;
+    // The family of the package comes first in the identifier, and the widget last.
+    const auto family=id.substr(0,id.find(L'!')),own=id.substr(id.rfind(L'!')+1);
+    UINT32 count=0,length=0;
+    if (GetPackagesByPackageFamily(family.c_str(),&count,nullptr,&length,nullptr)!=ERROR_INSUFFICIENT_BUFFER) return {};
+    vector<PWSTR> packages(count);
+    vector<wchar_t> names(length);
+    if (GetPackagesByPackageFamily(family.c_str(),&count,packages.data(),&length,names.data())!=ERROR_SUCCESS) return {};
+    for (const auto* package:packages) try {
+        UINT32 size=0;
+        if (GetPackagePathByFullName(package,&size,nullptr)!=ERROR_INSUFFICIENT_BUFFER) continue;
+        vector<wchar_t> folder(size);
+        if (GetPackagePathByFullName(package,&size,folder.data())!=ERROR_SUCCESS) continue;
+        XmlDocument manifest;
+        manifest.LoadXmlFromBuffer(winrt::Windows::Security::Cryptography::CryptographicBuffer::CreateFromByteArray(iconic::readFile(fs::path(folder.data())/L"AppxManifest.xml")));
+        for (const auto& widget:manifest.SelectNodes(L"//*[local-name()='Definition']")) {
+            if (widget.as<XmlElement>().GetAttribute(L"Id")!=own) continue;
+            if (const auto path=widget.SelectSingleNode(L"*[local-name()='ThemeResources']/*[local-name()='Icons']/*[local-name()='Icon']/@Path"))
+                return Logo{package,folder.data(),wstring(path.InnerText())};
+        }
+    }
+    catch (const winrt::hresult_error&) {trace(L"widget-manifest\t"+wstring(package));}
+    catch (const std::exception&) {trace(L"widget-manifest\t"+wstring(package));}
+    return {};
 }
 std::shared_ptr<const cards::Card> card(const Choice& choice) {
     const auto found=current.find(choice);

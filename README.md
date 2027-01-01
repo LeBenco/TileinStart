@@ -62,11 +62,18 @@ It works with any player that Windows shows in its own media controls. What is p
 
 On Windows 11, the menu can show widgets: weather, stocks, sports and others that your apps offer. Right-click an empty place in the menu, choose **Add a widget** and pick one. It becomes a tile where you clicked. A check mark shows the ones you already have. **Find more widgets…**, at the end of the list, opens the Microsoft Store page of the apps that offer some.
 
-Move a widget like any other tile. It cannot go in a folder. Right-click it to remove it, or choose **Customize…** to set its size and background. It takes at least two places across. A larger tile shows the widget larger, or shows more of it, depending on its shape. Click it to open the page it links to.
+A widget has two modes. To switch between them, right-click its tile and choose **Customize…**:
 
-Widgets need the installed version of Tile in Start and the Windows widget service. Otherwise **Add a widget** does not appear, and the **Live tiles** settings say why. Buttons and fields in a widget are left out. Each widget decides when its own data changes. A widget shows only its name until its data arrives.
+- **Icon**, the default: the tile shows the icon of the widget, and a longer tile also shows its main information. The weather icon follows the current weather, with the temperature beside it. Click the tile to close the menu and open the widget in its own window. That window closes when you click elsewhere or press Escape.
+- **Full widget**: the tile shows the widget itself. It takes at least two places across. A larger tile shows the widget larger, or shows more of it, depending on its shape.
 
-Microsoft does not document how other programs can show widgets, so a Windows update may break this feature. Widgets get their data from their own apps. Tile in Start only downloads the pictures they refer to, while the menu is open.
+In both modes, click the widget to open the page it links to.
+
+Move a widget like any other tile. It cannot go in a folder. **Customize…** also sets its size and background, and the icon grows with the tile.
+
+Widgets need the installed version of Tile in Start and the Windows widget service. Otherwise **Add a widget** does not appear, and the **Live tiles** settings say why. Buttons and fields in a widget are left out. Each widget decides when its own data changes. Until its data arrives, a widget shows only its icon or its name.
+
+Microsoft does not document how other programs can show widgets, so a Windows update may break this feature. Widgets get their data from their own apps. Tile in Start only downloads the pictures they refer to, while the menu or a widget is open.
 
 ### Language
 

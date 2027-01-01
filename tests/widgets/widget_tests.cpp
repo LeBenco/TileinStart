@@ -11,8 +11,9 @@
 // The last line of the report is the verdict: "PASS", or "FAIL" or "NOT TESTED" and the reason.
 // The second form runs a command without administrator rights. A runner gives them to everything
 // it starts, and Windows hides the widget service from the programs that have them.
+#include "../../src/widgets.h"
+#include <wil/token_helpers.h> // Before appmodel.h, for which it otherwise expects a newer SDK.
 #include "../../src/widgets.cpp"
-#include <wil/token_helpers.h>
 #include <aclapi.h>
 #include <atomic>
 #include <chrono>
@@ -129,17 +130,20 @@ void run() {
     expect(wait(90s,[&] {return given(middle)>0;}),L"no widget gives its card");
     // An application can refuse its widget, or have nothing to show: it does not stop the others.
     wait(15s,[&] {return given(middle)==middle.size();});
-    int blank=0,pages=0;
+    int blank=0,pages=0,icons=0;
     for (const auto& offer:all) {
         const auto shown=card({offer.id,1,false});
         const int pixels=shown?drawn(*shown):0;
         const bool page=shown && !cards::link(shown->body).empty();
         blank+=shown && pixels<500;
         pages+=page;
-        say(L"  "+offer.name+(shown?L": card, "+std::to_wstring(pixels)+L" pixels"+(page?L", page":L""):L": no card")+L"\t"+offer.id);
+        const bool icon=picture(newTile({widgetPrefix+offer.id,offer.name,{}}))!=nullptr;
+        icons+=icon;
+        say(L"  "+offer.name+(icon?L": icon":L": no icon")+(shown?L", card, "+std::to_wstring(pixels)+L" pixels"+(page?L", page":L""):L", no card")+L"\t"+offer.id);
     }
     const auto readable=given(middle);
-    say(std::to_wstring(readable)+L" cards, "+std::to_wstring(pages)+L" that open a page");
+    say(std::to_wstring(readable)+L" cards, "+std::to_wstring(pages)+L" that open a page, "+std::to_wstring(icons)+L" icons");
+    expect(icons>0,L"no widget has an icon in its package");
     expect(!unread,L"a card cannot be read");
     expect(static_cast<size_t>(blank)<readable,L"every card is drawn blank");
 

@@ -20,6 +20,7 @@ struct Element {
     bool line=false;         // Drawn between it and the element before it.
     bool grows=false;        // Takes the height that the others leave.
     bool framed=false;       // On a ground of its own.
+    bool title=false;        // Names the widget: shown where the host has no header for it.
     Side across=Side::Start; // Where it stands in the width it is given.
     Side down=Side::Start;   // Where its contents stand in its height.
     Width sizing=Width::Share; // Of a column, in a row. "width" is then a share, or units.
@@ -58,5 +59,11 @@ std::set<wstring> addresses(const Element&); // Of its pictures.
 wstring link(const Element&); // The first page it opens, itself or through what it holds. Empty for none.
 // Its grounds and its pictures, its texts, or both.
 void draw(Gdiplus::Graphics&,const Card&,const Gdiplus::RectF&,bool pictures=true,bool texts=true);
+// What a card says, for a place where it has no room: its texts, a line for each. Those of a
+// table, such as a name and its figure, share one.
+using Line=vector<Element>;
+vector<Line> summary(const Element&);
+// As many of these lines as the place has room for, at this zoom.
+void write(Gdiplus::Graphics&,const vector<Line>&,const Gdiplus::RectF&,float zoom,bool light,bool centered);
 void releaseFonts(); // Before GDI+ stops.
 }

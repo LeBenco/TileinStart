@@ -61,9 +61,9 @@ struct Notice {
 // Where that button stands on the tile of a player. Empty when the tile does not have it: a tile
 // of one place across has none.
 RectF playerButton(const players::Track&,const RectF& tile,Span size,players::Button);
-// The widget that a tile shows. The height of the tile gives the size of the widget.
+// The widget of a tile: the size that the tile shows in full, or the one that its icon opens.
 std::optional<widgets::Choice> widgetOf(const Appearance&,const Tile&,Span size);
-// The contents of that widget, once Windows has given them. The tile shows its name without them.
+// The contents of that widget, once Windows has given them.
 std::shared_ptr<const cards::Card> cardOf(const Appearance&,const Tile&,Span size);
 // "size" gives the places that the rectangle spans.
 // A tile, everything but the text of its caption, or that text alone.

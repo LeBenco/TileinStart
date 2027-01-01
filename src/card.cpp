@@ -292,7 +292,13 @@ private:
             const auto description=item.GetObject();
             const auto add=[&](const Scope& own) {
                 if (description.HasKey(L"$when") && !flag(description,L"$when",own)) return;
-                if (auto element=read(description,own,wcscmp(key,L"columns")==0)) elements.push_back(std::move(*element));
+                if (auto element=read(description,own,wcscmp(key,L"columns")==0)) {
+                    // https://learn.microsoft.com/windows/apps/develop/widgets/widget-header-customization
+                    const auto condition=description.TryLookup(L"$when");
+                    element->title=condition && condition.ValueType()==JsonValueType::String &&
+                        std::wstring_view(condition.GetString()).find(L"$host.isHeaderSupported")!=std::wstring_view::npos;
+                    elements.push_back(std::move(*element));
+                }
             };
             // An element with a list of its own is repeated for each member of it.
             const auto data=get(description,L"$data",scope);
@@ -629,6 +635,73 @@ void draw(Graphics& g,const Card& card,const RectF& area,bool pictures,bool text
         }
     }
     g.Restore(state);
+}
+vector<Line> summary(const Element& element) {
+    vector<Line> lines;
+    if (element.kind==Kind::Text) {
+        // An accent marks a link, which leads to more but says nothing.
+        if (element.tint!=Tint::Accent && element.text.find_first_not_of(L" \t\r\n\xa0")!=wstring::npos) lines.push_back({element});
+        return lines;
+    }
+    vector<vector<Line>> parts;
+    for (const auto& child:element.children) if (auto part=summary(child);!part.empty()) parts.push_back(std::move(part));
+    const bool table=element.kind==Kind::Row && parts.size()>1 &&
+        std::all_of(parts.begin(),parts.end(),[&](const auto& part) {return part.size()==parts.front().size();});
+    // Two sides around what they share, such as the teams of a match: both come first.
+    if (!table && element.kind==Kind::Row && parts.size()==3 && parts[0].size()==parts[2].size()) std::swap(parts[1],parts[2]);
+    for (auto& part:parts) {
+        if (!table) lines.insert(lines.end(),std::make_move_iterator(part.begin()),std::make_move_iterator(part.end()));
+        else if (lines.empty()) lines.push_back(std::move(part.front())); // The lines below only give details.
+        else lines.front().insert(lines.front().end(),part.front().begin(),part.front().end());
+    }
+    if (element.title) for (auto& line:lines) line.front().title=true;
+    return lines;
+}
+void write(Graphics& g,const vector<Line>& lines,const RectF& place,float zoom,bool light,bool centered) {
+    const auto before=g.Save();
+    g.ScaleTransform(zoom,zoom);
+    const RectF area(place.X/zoom,place.Y/zoom,place.Width/zoom,place.Height/zoom);
+    struct Placed {
+        const Line* line;
+        float y,height,figure; // The width of the last text of a line that has several.
+    };
+    vector<Placed> placed;
+    float y=0;
+    const auto measured=[&g](const Element& text,float width,int most) {
+        StringFormat format(StringFormat::GenericTypographic());
+        setFormat(format,text);
+        RectF bounds;
+        g.MeasureString(text.text.c_str(),-1,&font(text),{0,0,width,static_cast<float>(most)*text.size*lineHeight+1},&format,&bounds);
+        return bounds;
+    };
+    for (const auto& line:lines) {
+        const bool several=line.size()>1;
+        auto first=line.front();
+        first.wraps=!several;
+        // A few texts can be longer than those of a list, in the room that is left.
+        const int rows=std::min(several?1:lines.size()<3?4:2,static_cast<int>((area.Height+1-y)/(first.size*lineHeight)));
+        if (rows<1) break;
+        const float height=measured(first,area.Width,rows).Height;
+        placed.push_back({&line,y,height,several?std::min(area.Width*.6f,measured(line.back(),area.Width,1).Width+1):0});
+        y+=height+3;
+    }
+    // In the middle of the height, unless they stand under the icon.
+    const float top=area.Y+(centered?0:std::max(0.f,(area.Height-y+3)/2));
+    for (const auto& [line,down,height,figure]:placed) {
+        const auto one=[&](Element text,const RectF& where,Side side) {
+            text.across=side;
+            text.wraps=line->size()==1;
+            StringFormat format(StringFormat::GenericTypographic());
+            setFormat(format,text);
+            SolidBrush brush(color(text,light));
+            g.DrawString(text.text.c_str(),-1,&font(text),where,&format,&brush);
+        };
+        const RectF row(area.X,top+down,area.Width,height+1);
+        if (figure<=0) {one(line->front(),row,centered?Side::Middle:Side::Start);continue;}
+        one(line->front(),{row.X,row.Y,row.Width-figure-6,row.Height},Side::Start);
+        one(line->back(),{row.GetRight()-figure,row.Y,figure,row.Height},Side::End);
+    }
+    g.Restore(before);
 }
 void releaseFonts() {fonts.clear();}
 }

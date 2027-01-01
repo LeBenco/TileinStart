@@ -20,6 +20,7 @@ on:
     paths:
       - 'src/widgets.*'
       - 'src/card.*'
+      - 'src/svg.*'
       - 'packaging/AppxManifest.xml'
       - 'tests/widgets/**'
       - '.github/workflows/widgets.yml'

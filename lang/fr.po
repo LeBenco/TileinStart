@@ -224,6 +224,12 @@ msgstr "Trouver d’autres widgets…"
 msgid "Customize widget"
 msgstr "Personnaliser le widget"
 
+msgid "Icon: a click opens the widget"
+msgstr "Icône : un clic ouvre le widget"
+
+msgid "Full widget in the tile"
+msgstr "Widget complet dans la tuile"
+
 msgid "Remove tile\tDel"
 msgstr "Retirer la tuile\tSuppr"
 

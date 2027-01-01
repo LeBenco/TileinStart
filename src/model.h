@@ -80,6 +80,7 @@ struct Tile {
     int replacePlate=UseGlobal; // Same three values. Only matters while the tile follows the general colour.
     int notifications=UseGlobal; // A folder adds up those of its tiles: it has no choice of its own.
     int playing=UseGlobal; // Same three values as trim. A folder does not show what its tiles play.
+    bool full=false; // Of a widget: all of it in the tile, rather than an icon that opens it.
     // While this tile is an open folder. A negative opacity follows the general setting.
     unsigned folderColor=0x100f12;
     int folderOpacity=-1;
@@ -92,11 +93,10 @@ struct Tile {
     void tidy(); // Drops empty sections, and a last one that says nothing.
 };
 constexpr int largestSpan=3; // A tile spans up to this many places each way.
-constexpr int narrowestWidget=2; // A widget cannot be read on fewer places across.
+constexpr int narrowestWidget=2; // A full widget cannot be read on fewer places across.
 // A tile as it is when it is added.
 inline Tile newTile(const App& app) {
     Tile tile{app,app.name,{}};
-    if (tile.widget()) tile.width=tile.height=narrowestWidget;
     return tile;
 }
 // The places a tile takes from its own, in a group that is "across" places wide.

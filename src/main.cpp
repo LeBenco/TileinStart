@@ -385,7 +385,7 @@ void icons() {
         }
     }
     for (const auto& group:layout.groups) for (const auto& tile:group.tiles) {
-        if (!showsContents(tile) && !tile.widget()) need(tile);
+        if (!showsContents(tile) && !tile.full) need(tile);
         for (const auto& child:tile.children) need(child);
     }
     for (auto it=images.begin();it!=images.end();)
@@ -2294,6 +2294,17 @@ void showMenu(bool request=true,WPARAM release=0,bool nativeStart=false) {
     readWidgets();
     if (!lab && layout.style.updates) update::checkWhenDue();
 }
+// The widget that an icon has opened, in a window of its own. The menu closes for it, and it
+// closes as soon as another window comes to the front.
+struct OpenedWidget {
+    HWND window{};
+    Tile tile{};
+    POINT icon{};        // The middle of the icon, on the screen.
+    ULONGLONG since=0;
+    bool framed=false;   // Windows draws no border around it.
+    bool pressed=false;
+};
+OpenedWidget widgetShown;
 void hideMenu() {
     if (!fade.open) return;
     endPull();
@@ -2302,7 +2313,7 @@ void hideMenu() {
     endLift(false);
     transition(false);
     players::rest();
-    widgets::rest();
+    if (!widgetShown.window) widgets::rest();
 }
 void run(App app) {
     hideMenu();
@@ -2866,12 +2877,110 @@ void showSidebarMenu(const Hit& hit) {
     apply();
 }
 // The page that the card of a widget gives. A card without one has nothing more to show.
-void openWidget(const Tile& tile) {
+wstring pageOf(const Tile& tile) {
     const auto card=cardOf(currentStyle(),tile,spanOf(tile,currentStyle().columns));
-    const auto address=card?cards::link(card->body):wstring();
+    return card?cards::link(card->body):wstring();
+}
+void openPage(const wstring& address) {
     if (address.empty()) return;
     hideMenu();
+    if (widgetShown.window) DestroyWindow(widgetShown.window);
     ShellExecuteW(hwnd,L"open",address.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+}
+// Over the icon, in the size of the widget. It only shrinks for a smaller screen.
+void placeOpened() {
+    const auto card=cardOf(currentStyle(),widgetShown.tile,{});
+    const RECT& room=IsRectEmpty(&workArea)?menuHome:workArea;
+    const float edge=FolderGrid::edge*dpi,tall=card?card->height:widgets::heights.back();
+    const float left=static_cast<float>(room.left)+edge,top=static_cast<float>(room.top)+edge;
+    const float right=static_cast<float>(room.right)-edge,bottom=static_cast<float>(room.bottom)-edge;
+    const float scale=std::min({dpi,(right-left)/widgets::width,(bottom-top)/tall}),w=widgets::width*scale,h=tall*scale;
+    const float x=std::max(left,std::min(static_cast<float>(widgetShown.icon.x)-w/2,right-w));
+    const float y=std::max(top,std::min(static_cast<float>(widgetShown.icon.y)-h/2,bottom-h));
+    SetWindowPos(widgetShown.window,nullptr,static_cast<int>(std::lround(x)),static_cast<int>(std::lround(y)),
+                 static_cast<int>(std::lround(w)),static_cast<int>(std::lround(h)),SWP_NOZORDER|SWP_NOACTIVATE);
+    InvalidateRect(widgetShown.window,nullptr,FALSE);
+}
+void paintOpened(HDC dc) {
+    RECT r{};
+    GetClientRect(widgetShown.window,&r);
+    if (IsRectEmpty(&r)) return;
+    const auto& a=currentStyle();
+    Bitmap sheet(r.right,r.bottom,PixelFormat32bppRGB);
+    {
+        Graphics g(&sheet);
+        setup(g,true);
+        g.Clear(Color(255,0,0,0));
+        const RectF area(0,0,static_cast<float>(r.right)/dpi,static_cast<float>(r.bottom)/dpi);
+        const auto [color,opacity]=folderFill(a);
+        SolidBrush fill(Color(((static_cast<unsigned>(opacity)*255u/100u)<<24u)|color));
+        g.FillRectangle(&fill,area);
+        const auto choice=widgetOf(a,widgetShown.tile,{});
+        if (const auto card=choice?widgets::card(*choice):nullptr) cards::draw(g,*card,area);
+        else label(g,widgetShown.tile.app.name,area,14,choice && choice->light?0x11151c:0xffffff,false,true);
+        if (widgetShown.framed) {
+            Pen outline(Color(95,128,128,128),1);
+            g.DrawRectangle(&outline,RectF(0,0,area.Width-1/dpi,area.Height-1/dpi));
+        }
+    }
+    Graphics(dc).DrawImage(&sheet,Rect(0,0,r.right,r.bottom));
+}
+LRESULT CALLBACK openedProcedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
+    switch (m) {
+    case WM_ACTIVATE:
+        if (LOWORD(wp)==WA_INACTIVE) PostMessageW(w,WM_CLOSE,0,0);
+        break;
+    case WM_DPICHANGED: case WM_DISPLAYCHANGE:PostMessageW(w,WM_CLOSE,0,0);return 0;
+    case WM_ERASEBKGND:return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT painting{};
+        const HDC dc=BeginPaint(w,&painting);
+        paintOpened(dc);
+        EndPaint(w,&painting);
+        return 0;
+    }
+    case WM_SETCURSOR:
+        SetCursor(LoadCursorW(nullptr,pageOf(widgetShown.tile).empty()?IDC_ARROW:IDC_HAND));
+        return TRUE;
+    case WM_LBUTTONDOWN:
+        // The second press of a double click on the icon asks for nothing more.
+        widgetShown.pressed=GetTickCount64()-widgetShown.since>GetDoubleClickTime();
+        return 0;
+    case WM_LBUTTONUP:
+        if (std::exchange(widgetShown.pressed,false)) openPage(pageOf(widgetShown.tile));
+        return 0;
+    case WM_KEYDOWN:
+        if (wp==VK_ESCAPE) DestroyWindow(w);
+        else if (wp==VK_RETURN || wp==VK_SPACE) openPage(pageOf(widgetShown.tile));
+        return 0;
+    case WM_DESTROY:
+        widgetShown={};
+        if (!fade.open) widgets::rest();
+        return 0;
+    default:break;
+    }
+    return DefWindowProcW(w,m,wp,lp);
+}
+void openWidget(const Hit& hit) {
+    static const ATOM type=[] {
+        WNDCLASSEXW wc{};
+        wc.cbSize=sizeof(wc);
+        wc.hInstance=GetModuleHandleW(nullptr);
+        wc.lpfnWndProc=openedProcedure;
+        wc.lpszClassName=L"TileinStart.Widget";
+        return RegisterClassExW(&wc);
+    }();
+    if (widgetShown.window) DestroyWindow(widgetShown.window);
+    const auto at=std::find(hits.begin(),hits.end(),hit);
+    const auto& r=at==hits.end()?hit.rect:at->rect;
+    const Tile tile=tileOf(hit);
+    const HWND window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,MAKEINTATOM(type),tile.app.name.c_str(),WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!window) return;
+    widgetShown={window,tile,{menuHome.left+std::lround((r.X+r.Width/2)*dpi),menuHome.top+std::lround((r.Y+r.Height/2)*dpi)},GetTickCount64(),!corners(window,true)};
+    placeOpened();
+    ShowWindow(window,SW_SHOW);
+    SetForegroundWindow(window);
+    hideMenu();
 }
 void click(Hit h) {
     if (drawer && h.kind!=Applications) endTree();
@@ -2879,7 +2988,8 @@ void click(Hit h) {
     case TileHit:
         if (h.button!=players::Button::None) {if (const auto track=noticeOf(tileOf(h)).track) players::press(track->player,h.button);}
         else if (tileOf(h).folder()) openFolder(tileOf(h).app.id);
-        else if (tileOf(h).widget()) openWidget(tileOf(h));
+        else if (tileOf(h).full) openPage(pageOf(tileOf(h)));
+        else if (tileOf(h).widget()) openWidget(h);
         else run(tileOf(h).app);
         break;
     case Refresh: requestSync();break;
@@ -3140,6 +3250,7 @@ LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM wp,LPARAM lp) {
         return 0;
     case widgetsRead:
         widgets::take();
+        if (widgetShown.window) placeOpened();
         if (settings) showWidgets(settings);
         repaintTiles();
         // The editor of a tile shows it too.

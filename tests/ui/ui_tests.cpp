@@ -1915,6 +1915,56 @@ void dialogTexts() {
         say(L"   "+std::to_wstring(measured)+L" texts measured"+in);
     }
 }
+// The icon of a widget opens it in a window of its own, in the place of the menu, until another
+// window comes to the front. No application offers this one: its name stands for its card. In
+// full, the tile shows the widget itself.
+void widgetWindow() {
+    auto layout=fixture();
+    const App widget{wstring(widgetPrefix)+L"TisTest",L"Widget",{}};
+    layout.add(1,widget);
+    Menu menu(&layout);
+    const auto opened=[&] {
+        const HWND window=windowOf(menu.process.dwProcessId,L"TileinStart.Widget");
+        return window && IsWindowVisible(window)?window:nullptr;
+    };
+    const auto open=[&] {
+        input::click(centre(menu.settle().need(widget.id).r));
+        until([&] {const HWND window=opened();return window && window==GetForegroundWindow() && !menu.scene().visible;},L"the widget takes the place of the menu",8000);
+    };
+    open();
+    RECT r{},inner{};
+    GetWindowRect(opened(),&r);
+    GetClientRect(opened(),&inner);
+    MONITORINFO screen{};
+    screen.cbSize=sizeof(screen);
+    GetMonitorInfoW(MonitorFromWindow(opened(),MONITOR_DEFAULTTONEAREST),&screen);
+    const auto& room=screen.rcWork;
+    const double scale=GetDpiForWindow(opened())/96.;
+    expect(std::abs(r.right-r.left-300*scale)<=1 && std::abs(r.bottom-r.top-462*scale)<=1,L"the widget does not open in its own size");
+    expect(r.left>=room.left && r.top>=room.top && r.right<=room.right && r.bottom<=room.bottom,L"the widget leaves the work area");
+    expect(inner.right==r.right-r.left && inner.bottom==r.bottom-r.top,L"the window of the widget has a frame");
+    input::key(VK_ESCAPE);
+    until([&] {return !opened();},L"Escape closes the widget",8000);
+    expect(!menu.scene().visible,L"the menu comes back once the widget is closed");
+    menu.show();
+    open();
+    menu.show();
+    until([&] {return !opened() && menu.scene().visible;},L"the widget closes when another window comes to the front",8000);
+    // In full, it takes two places across at least, and no window opens.
+    const HWND editor=openEditor(menu,widget.id),width=GetDlgItem(editor,WIDTH_CTL);
+    expect(IsDlgButtonChecked(editor,WIDGET_ICON)==BST_CHECKED && textOf(width)==L"1",L"a widget does not start as an icon on one place");
+    SendMessageW(GetDlgItem(editor,WIDGET_FULL),BM_CLICK,0,0);
+    until([&] {return textOf(width)==L"2" && textOf(GetDlgItem(editor,HEIGHT_CTL))==L"2";},L"a full widget takes two places each way",8000);
+    replaceText(width,L"1");
+    input::key(VK_TAB);
+    until([&] {return textOf(width)==L"2";},L"a full widget keeps two places across",8000);
+    press(editor,IDOK);
+    until([&] {const auto tile=savedTile(menu,widget.id);return tile.full && tile.width==2 && tile.height==2;},L"the full widget is saved",8000);
+    menu.show();
+    input::click(centre(menu.settle().need(widget.id).r));
+    Sleep(600);
+    expect(!opened() && menu.scene().visible,L"a full widget without a page does something when clicked");
+}
 // Hidden then shown again, the menu is where it was scrolled to. Closed then started again, it
 // shows the layout it saved.
 void restartKeepsLayout() {
@@ -2561,7 +2611,7 @@ struct Case {const wchar_t* name;void (*run)();};
 const Case cases[]={
     {L"first-launch",firstLaunch},{L"fixture",fixtureShown},{L"reorder",reorderInGroup},{L"move-to-group",moveToGroup},
     {L"empty-place",emptyPlace},{L"folder",folder},{L"remove",removeTile},{L"search",search},{L"search-launch",searchLaunch},{L"typed-path",openTypedPath},
-    {L"launch",launchApplication},{L"settings",settingsTabs},{L"settings-effects",settingsEffects},{L"notifications",tileNotifications},{L"player",playerTile},{L"background",backgroundFollows},{L"background-blur",backgroundBlur},{L"menu-animation",menuAnimation},{L"menu-size",menuSize},{L"dialog-texts",dialogTexts},
+    {L"launch",launchApplication},{L"settings",settingsTabs},{L"settings-effects",settingsEffects},{L"notifications",tileNotifications},{L"player",playerTile},{L"background",backgroundFollows},{L"background-blur",backgroundBlur},{L"menu-animation",menuAnimation},{L"menu-size",menuSize},{L"dialog-texts",dialogTexts},{L"widget-window",widgetWindow},
     {L"wheel",wheelScroll},{L"scrolling",scrolling},{L"drag-past-screen",dragPastTheScreen},{L"tile-editor",tileEditor},
     {L"tile-size",tileSize},{L"tile-size-move",moveSizedTile},{L"tile-size-folder",sizeInFolder},
     {L"icon-picker",iconPicker},{L"reading-keeps-extensions",readingKeepsExtensions},{L"group-rename",renameGroup},{L"group-new",newGroup},{L"group-move",moveGroup},

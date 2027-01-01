@@ -5,6 +5,7 @@
 #include "language.h"
 #include "icons.h"
 #include "svg.h"
+#include "widgets.h"
 #include <wil/resource.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -778,17 +779,7 @@ bool appPlate(const App& app,unsigned& color) {
 // The largest picture a packaged app ships. A package names one file and provides it in
 // several sizes. Windows documents two families: "targetsize" files, shown without tile
 // padding (Logo.targetsize-256_altform-unplated.png), and tile logos by scale, with padding.
-static wstring packageLogo(const App& app,bool tile=false) {
-    if (app.id.empty() || !app.link.empty()) return {};
-    ComPtr<IShellItem2> item;
-    if (FAILED(SHCreateItemFromParsingName(appsPath(app).c_str(),nullptr,IID_PPV_ARGS(&item)))) return {};
-    wil::unique_cotaskmem_string root,logo;
-    PROPERTYKEY folder{},file{};
-    if (FAILED(PSGetPropertyKeyFromName(L"System.AppUserModel.PackageInstallPath",&folder)) ||
-        FAILED(PSGetPropertyKeyFromName(tile?L"System.Tile.Square150x150LogoPath":L"System.Tile.SmallLogoPath",&file)) ||
-        FAILED(item->GetString(folder,&root)) || !root || !*root.get() ||
-        FAILED(item->GetString(file,&logo)) || !logo || !*logo.get()) return {};
-    const fs::path named=fs::path(root.get())/logo.get();
+static wstring largestSize(const fs::path& named,bool tile) {
     const wstring stem=named.stem().native()+L".",extension=named.extension().native();
     wstring best;
     int score=0;
@@ -816,20 +807,34 @@ static wstring packageLogo(const App& app,bool tile=false) {
         }
         if (usable && sized!=tile && value>score) { score=value; best=at->path().native(); }
     }
+    return best;
+}
+// The sizes may live in a companion resource package. Windows resolves the name across them
+// for the current display.
+static wstring companionSize(const wstring& package,wstring file) {
+    std::replace(file.begin(),file.end(),L'\\',L'/');
+    const wstring indirect=L"@{"+package+L"?ms-resource://"+package.substr(0,package.find(L'_'))+L"/Files/"+file+L"}";
+    vector<wchar_t> resolved(32768);
+    return SUCCEEDED(SHLoadIndirectString(indirect.c_str(),resolved.data(),static_cast<UINT>(resolved.size()),nullptr)) &&
+           GetFileAttributesW(resolved.data())!=INVALID_FILE_ATTRIBUTES?wstring(resolved.data()):wstring();
+}
+static wstring packageLogo(const App& app,bool tile=false) {
+    if (app.id.empty() || !app.link.empty()) return {};
+    ComPtr<IShellItem2> item;
+    if (FAILED(SHCreateItemFromParsingName(appsPath(app).c_str(),nullptr,IID_PPV_ARGS(&item)))) return {};
+    wil::unique_cotaskmem_string root,logo;
+    PROPERTYKEY folder{},file{};
+    if (FAILED(PSGetPropertyKeyFromName(L"System.AppUserModel.PackageInstallPath",&folder)) ||
+        FAILED(PSGetPropertyKeyFromName(tile?L"System.Tile.Square150x150LogoPath":L"System.Tile.SmallLogoPath",&file)) ||
+        FAILED(item->GetString(folder,&root)) || !root || !*root.get() ||
+        FAILED(item->GetString(file,&logo)) || !logo || !*logo.get()) return {};
+    wstring best=largestSize(fs::path(root.get())/logo.get(),tile);
     if (best.empty() && tile) {
-        // The sizes may live in a companion resource package. Windows resolves the name
-        // across them for the current display.
         PROPERTYKEY package{};
         wil::unique_cotaskmem_string full;
         if (SUCCEEDED(PSGetPropertyKeyFromName(L"System.AppUserModel.PackageFullName",&package)) &&
             SUCCEEDED(item->GetString(package,&full)) && full && *full.get()) {
-            const wstring whole=full.get();
-            wstring relative=logo.get();
-            std::replace(relative.begin(),relative.end(),L'\\',L'/');
-            const wstring indirect=L"@{"+whole+L"?ms-resource://"+whole.substr(0,whole.find(L'_'))+L"/Files/"+relative+L"}";
-            vector<wchar_t> resolved(32768);
-            if (SUCCEEDED(SHLoadIndirectString(indirect.c_str(),resolved.data(),static_cast<UINT>(resolved.size()),nullptr)) &&
-                GetFileAttributesW(resolved.data())!=INVALID_FILE_ATTRIBUTES) best=resolved.data();
+            best=companionSize(full.get(),logo.get());
         }
     }
     return best;
@@ -936,6 +941,20 @@ Picture picture(const std::string& file) {
     auto result=reduced(source,720);
     return result?result:drawing(file);
 }
+// The icon of a widget, in the package of its application.
+static Picture widgetIcon(const wstring& id) {
+    const auto logo=widgets::logo(id);
+    if (!logo) return {};
+    const auto named=logo->folder/logo->file;
+    wstring file=GetFileAttributesW(named.c_str())==INVALID_FILE_ATTRIBUTES?largestSize(named,true):named.native();
+    if (file.empty()) file=companionSize(logo->package,logo->file);
+    if (file.empty()) return {};
+    try {
+        const auto bytes=iconic::readFile(file);
+        return picture(std::string(bytes.begin(),bytes.end()));
+    }
+    catch (const std::exception&) {return {};}
+}
 Picture picture(const Tile& t,bool trim) {
     using namespace Gdiplus;
     if (t.image.empty() && (isSetting(t.app) || isCommand(t.app))) {
@@ -957,6 +976,10 @@ Picture picture(const Tile& t,bool trim) {
         if (auto result=reduced(source,t.app.id.empty()?1600:720)) return trim?trimPadding(result):result;
     }
     if (t.app.id.empty() || t.folder()) return {};
+    if (t.widget()) {
+        const auto icon=widgetIcon(t.app.id.substr(wcslen(widgetPrefix)));
+        return trim?trimPadding(icon):icon;
+    }
     if (t.image.empty() && t.app.link.empty()) {
         // A packaged app: its picture without padding, else its tile logo as Windows 10 shows it.
         learnPlate(t.app);

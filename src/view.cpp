@@ -122,7 +122,9 @@ void label(Graphics& g,const wstring& text,RectF r,float size,unsigned color,boo
     g.DrawString(text.c_str(),-1,&font,r,&format,&brush);
 }
 int iconZoom(const Appearance& style,const Tile& tile) {
-    const int zoom=std::min(tile.scale?tile.scale:style.zoom,zoomLimit(tile));
+    // The icon of a widget grows with its tile.
+    const int usual=tile.widget()?style.zoom*std::min(tile.width,tile.height):style.zoom;
+    const int zoom=std::min(tile.scale?tile.scale:usual,zoomLimit(tile));
     return showsContents(tile)?zoom*contentsPercent/iconPercent:zoom;
 }
 IconFit fitIcon(int zoom,unsigned width,unsigned height,const Gdiplus::SizeF& tile,Span size) {
@@ -218,7 +220,10 @@ static int widgetSize(Span tile) {
 }
 std::optional<widgets::Choice> widgetOf(const Appearance& a,const Tile& t,Span size) {
     if (!t.widget()) return {};
-    return widgets::Choice{t.app.id.substr(wcslen(widgetPrefix)),widgetSize(size),isLight(groundOf(a,t))};
+    auto id=t.app.id.substr(wcslen(widgetPrefix));
+    if (t.full) return widgets::Choice{std::move(id),widgetSize(size),isLight(groundOf(a,t))};
+    // It opens in its largest size, on the ground of an open folder.
+    return widgets::Choice{std::move(id),static_cast<int>(widgets::heights.size())-1,isLight(folderFill(a))};
 }
 std::shared_ptr<const cards::Card> cardOf(const Appearance& a,const Tile& t,Span size) {
     const auto choice=widgetOf(a,t,size);
@@ -268,6 +273,86 @@ static void drawFace(Graphics& g,const Appearance& a,const Tile& t,const Picture
         // One line of caption stands level with the middle of the icon.
         if (showsLabel(a,t)) tileCaption(g,t.title,r.Y,{r.X+side+8,end,r.Width-side-8,middle+12-end},text,part);
     } else if (showsLabel(a,t)) tileCaption(g,t.title,icon.GetBottom(),r,text,part);
+}
+// The weather of now, as the card of Microsoft gives it: the picture of the sky comes before a
+// large figure, then what it is like in words.
+struct Weather {
+    Picture sky{};
+    wstring degrees{};
+    vector<cards::Line> words{};
+};
+static const cards::Element* firstPicture(const cards::Element& element) {
+    if (element.kind==cards::Kind::Picture) return &element;
+    for (const auto& child:element.children) if (const auto* inside=firstPicture(child)) return inside;
+    return nullptr;
+}
+static std::optional<Weather> weatherOf(const Tile& t,const cards::Card& card,const vector<cards::Line>& lines,const vector<cards::Line>& town) {
+    constexpr std::wstring_view name=L"!!WeatherWidget";
+    if (t.app.id.size()<name.size() || t.app.id.compare(t.app.id.size()-name.size(),name.size(),name)!=0) return {};
+    const auto* sky=firstPicture(card.body);
+    const auto picture=sky?card.pictures.find(sky->address):card.pictures.end();
+    auto at=std::find_if(lines.begin(),lines.end(),[](const auto& line) {return line.front().size>=28;});
+    if (picture==card.pictures.end() || !picture->second || at==lines.end()) return {};
+    Weather now{picture->second,at->front().text+L"°"};
+    // The unit, if it stands apart, is the one of the region.
+    ++at;
+    if (at!=lines.end() && at->front().text.front()==L'°') ++at;
+    for (int i=0;i<2 && at!=lines.end() && at->size()==1;++i,++at) now.words.push_back(*at);
+    now.words.insert(now.words.end(),town.begin(),town.end());
+    return now;
+}
+// The icon of a widget, as large as its tile allows the smaller way. In a longer tile, what the
+// widget has to say takes the rest.
+static void drawWidget(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,const RectF& r,Span size,TilePart part,const cards::Card* card,unsigned text) {
+    auto lines=card?cards::summary(card->body):vector<cards::Line>();
+    // The icon already tells which widget it is, so its title leaves the place to what it says.
+    const auto titles=std::stable_partition(lines.begin(),lines.end(),[](const auto& line) {return !line.front().title;});
+    const vector<cards::Line> title(titles,lines.end());
+    if (titles!=lines.begin()) lines.erase(titles,lines.end());
+    const auto weather=card?weatherOf(t,*card,lines,title):std::nullopt;
+    const auto& shown=weather && t.image.empty()?weather->sky:image; // Its user may prefer another.
+    const int places=std::min(size.across,size.down);
+    const bool wide=size.across>size.down,tall=size.down>size.across;
+    auto icon=iconArea(a,t,shown,{r.X,r.Y,wide?r.Height:r.Width,tall?r.Width:r.Height},{places,places});
+    // Nearer to the edge, it leaves more room to the text.
+    if (wide) icon.X=r.X+(icon.X-r.X)*.6f;
+    const auto figure=[&](float height) {
+        cards::Element degrees;
+        degrees.kind=cards::Kind::Text;
+        degrees.text=weather->degrees;
+        degrees.size=std::round(height);
+        degrees.bold=true;
+        return degrees;
+    };
+    const bool light=text!=0xffffff;
+    if (!wide && !tall) {
+        if (weather) {
+            // Both side by side, in the middle of the tile.
+            const float gap=icon.Width*.06f,height=icon.Height*.5f,across=height*(.56f*static_cast<float>(weather->degrees.size())-.16f);
+            const float fit=std::min(1.f,(r.Width-12)/(icon.Width+gap+across));
+            icon={icon.X+icon.Width/2-(icon.Width+gap+across)*fit/2,icon.Y+icon.Height*(1-fit)/2,icon.Width*fit,icon.Height*fit};
+            const float line=height*fit*1.4f;
+            if (part!=TilePart::Ground) cards::write(g,{{figure(height*fit)}},{icon.GetRight()+gap*fit,icon.Y+(icon.Height-line)/2,r.GetRight()-icon.GetRight()-gap*fit,line},1,light,false);
+        }
+        if (part!=TilePart::Caption) drawIcon(g,t,shown,icon,text);
+        if (showsLabel(a,t)) tileCaption(g,t.title,icon.GetBottom(),r,text,part);
+        return;
+    }
+    if (part!=TilePart::Caption) drawIcon(g,t,shown,icon,text);
+    if (part==TilePart::Ground) return;
+    if (weather) {
+        lines={{figure(32)}};
+        lines.insert(lines.end(),weather->words.begin(),weather->words.end());
+    } else if (lines.empty()) {
+        cards::Element name;
+        name.kind=cards::Kind::Text;
+        name.text=t.app.name;
+        name.bold=true;
+        lines={{name}};
+    }
+    // The text grows with the icon, but less: a larger tile also says more.
+    const float zoom=1+.35f*static_cast<float>(places-1),from=wide?icon.GetRight()+10*zoom:icon.GetBottom()+6*zoom;
+    cards::write(g,lines,wide?RectF(from,r.Y+8,r.GetRight()-9-from,r.Height-16):RectF(r.X+9,from,r.Width-18,r.GetBottom()-8-from),zoom,light,tall);
 }
 RectF playerButton(const players::Track& track,const RectF& tile,Span size,players::Button button) {
     const bool next=button==players::Button::Next;
@@ -340,7 +425,8 @@ void drawTile(Graphics& g,const Appearance& a,const Tile& t,const Picture& image
     if (ground) g.FillRectangle(&fill,r);
     if (ground && hot) {SolidBrush light(Color(22,255,255,255));g.FillRectangle(&light,r);}
     const unsigned text=isLight(back)?0x11151c:0xffffff;
-    if (card) cards::draw(g,*card,r,ground,part!=TilePart::Ground);
+    if (t.widget() && !t.full) drawWidget(g,a,t,image,r,size,part,card,text);
+    else if (card) cards::draw(g,*card,r,ground,part!=TilePart::Ground);
     else if (notice.track) drawTrack(g,a,t,image,r,size,part,notice,text);
     else if (!t.widget()) drawFace(g,a,t,image,r,size,part,notice,text);
     else if (part!=TilePart::Ground) label(g,t.app.name,{r.X+7,r.Y,r.Width-14,r.Height},14,text,false,true);
@@ -1110,7 +1196,7 @@ struct Editor {
     bool plated=false; // The application declares a background of its own.
 
     bool application() const {return !copy.folder() && !copy.widget();}
-    int narrowest() const {return copy.widget()?narrowestWidget:1;}
+    int narrowest() const {return copy.full?narrowestWidget:1;}
     // The places the preview shows the tile on.
     Span shown() const {return spanOf(copy,largestSpan);}
     // The tile as the preview shows it, in the middle of the room given: its longer side is as
@@ -1136,7 +1222,6 @@ struct Editor {
     }
 
     void loadPicture() {
-        if (copy.widget()) return;
         pic=picture(copy,iconTrim(style,copy));
         if (!pic && copy.folder()) pic=contents;
     }
@@ -1200,6 +1285,7 @@ struct Editor {
         if (application()) showAccess(h);
         if (copy.opacity<0) copy.color=style.tileColor;
         loadTransparency(h);
+        CheckRadioButton(h,WIDGET_ICON,WIDGET_FULL,copy.full?WIDGET_FULL:WIDGET_ICON);
         if (copy.scale) copy.scale=std::clamp(copy.scale,20,zoomLimit(copy));
         loadSize(h);
         fitZoom(h);
@@ -1336,7 +1422,14 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         float sx=(float)d->rcItem.right,sy=(float)d->rcItem.bottom;
         float scale=std::min(sx,sy)/150.f;
         g.ScaleTransform(scale,scale);
-        drawTile(g,e->style,t,e->pic,e->shape(sx/scale,sy/scale),false,false,e->shown(),TilePart::Whole,{},cardOf(e->style,t,e->shown()).get());
+        auto area=e->shape(sx/scale,sy/scale);
+        if (t.widget() && !t.full) {
+            // What it says keeps its proportion to the tile.
+            const float fit=area.Width/(static_cast<float>(e->shown().across)*128-4);
+            g.ScaleTransform(fit,fit);
+            area={area.X/fit,area.Y/fit,area.Width/fit,area.Height/fit};
+        }
+        drawTile(g,e->style,t,e->pic,area,false,false,e->shown(),TilePart::Whole,{},cardOf(e->style,t,e->shown()).get());
         return TRUE;
     }
     if (m==WM_HSCROLL && lp) {
@@ -1405,6 +1498,11 @@ INT_PTR CALLBACK editor(HWND h,UINT m,WPARAM wp,LPARAM lp) {
         case DEFAULT_ZOOM:
             t.scale=0;
             e->fitZoom(h);
+            break;
+        case WIDGET_ICON: case WIDGET_FULL:
+            t.full=LOWORD(wp)==WIDGET_FULL;
+            if (t.width<e->narrowest()) resize(t,{narrowestWidget,std::max(t.height,narrowestWidget)},singleZoom(t));
+            e->loadSize(h);
             break;
         case WIDTH_CTL: case HEIGHT_CTL: {
             // A field left on anything but a size gets the size in use back.

@@ -790,7 +790,9 @@ static void checkNewGroup() {
     assert(board.target({25,800},false,2,4).destination<0);
     assert(board.target({500,800},false,2,4).destination<0);
     // A tile that comes from no group goes to the same places, with its own size.
-    const auto widget=newTile({L"widget:Forecast",L"Forecast",{}});
+    auto widget=newTile({L"widget:Forecast",L"Forecast",{}});
+    assert(widget.width==1 && widget.height==1);
+    widget.width=widget.height=2;
     const auto receive=[&](const reorder::Board& on,const PointF& p,const Layout& before) {
         draft=before;
         const bool taken=on.receive(draft,widget,p);
@@ -2461,6 +2463,29 @@ static void checkWidgets() {
     place(tall,300,146);
     assert(tall.scale<=.7f && tall.scale>.6f);
 
+    // What a card says in the place of a tile: a line for each text, one for each row of a table,
+    // both sides of a match before what they share. Neither links nor blanks.
+    const auto word=[](const wstring& value,const wstring& more=L"") {return L"{\"type\":\"TextBlock\",\"text\":\""+value+L"\""+more+L"}";};
+    const auto row=[](std::initializer_list<wstring> columns) {
+        wstring all;
+        for (const auto& items:columns) all+=(all.empty()?L"":L",")+(L"{\"type\":\"Column\",\"items\":["+items)+L"]}";
+        return L"{\"type\":\"ColumnSet\",\"columns\":["+all+L"]}";
+    };
+    const auto says=[&](const wstring& elements) {
+        cards::Element all;
+        all.children=body(elements);
+        wstring lines;
+        for (const auto& line:cards::summary(all)) {
+            lines+=line.front().title?L"/*":L"/";
+            for (const auto& one:line) lines+=(&one==&line.front()?L"":L"+")+one.text;
+        }
+        return lines;
+    };
+    const wstring titled=word(L"Title",L",\"$when\":\"${!$host.isHeaderSupported}\"");
+    assert(says(titled+L","+word(L" ")+L","+word(L"Text")+L","+word(L"More",L",\"color\":\"accent\""))==L"/*Title/Text");
+    assert(says(row({word(L"A")+L","+word(L"Details"),picture,word(L"1")+L","+word(L"2")}))==L"/A+1");
+    assert(says(row({word(L"Home"),word(L"17:00")+L","+word(L"Today"),word(L"Away")}))==L"/Home/Away/17:00/Today");
+
     // A vector picture is drawn whole and with its proportions, whatever size it names.
     for (const char* size:{"","width='20' height='10'","width='2cm' height='1cm' viewBox='0 0 20 10'"}) {
         const auto vector=tis::picture("<?xml version='1.0'?><svg xmlns='http://www.w3.org/2000/svg' "+std::string(*size?size:"viewBox='0 0 20 10'")+"><rect width='20' height='10' fill='#f00'/></svg>");
@@ -2469,51 +2494,93 @@ static void checkWidgets() {
     }
     for (const char* broken:{"","<svg","<svg xmlns='http://www.w3.org/2000/svg'><rect","words"}) assert(!tis::picture(std::string(broken)));
 
-    // The tile. A larger one shows the widget larger when it can: two places each way and three
-    // have the same size of it.
+    // The tile. Its icon opens the largest size, on the ground of an open folder.
     Appearance style;
     style.labels=Always;
     Tile tile;
-    tile.app={L"A",L"A",{}};
+    tile.app={L"A",L"Forecast",{}};
     tile.title=L"Label";
     tile.color=0;
     tile.opacity=100;
     assert(!widgetOf(style,tile,{2,2}) && TileTip::text(style,tile).empty());
     tile.app.id=L"widget:Weather";
-    assert(!cardOf(style,tile,{2,2}) && TileTip::text(style,tile)==L"A");
+    assert(!cardOf(style,tile,{2,2}) && TileTip::text(style,tile)==L"Forecast");
     const auto asks=[&](Span size,int widget,bool light) {return widgetOf(style,tile,size)==widgets::Choice{L"Weather",widget,light};};
+    assert(asks({1,1},2,false));
+    style.folderColor=0xffffff;
+    style.folderOpacity=100;
+    assert(asks({1,1},2,true) && asks({3,3},2,true));
+    // In full, a larger tile shows the widget larger when it can: two places each way and three
+    // have the same size of it. The ground is the one of the tile.
+    tile.full=true;
     assert(asks({2,1},0,false) && asks({2,2},1,false) && asks({2,3},2,false));
     assert(asks({3,1},0,false) && asks({3,2},0,false) && asks({3,3},1,false));
     tile.color=0xffffff;
     assert(asks({2,3},2,true));
     tile.opacity=20;
     assert(asks({2,3},2,false)); // The menu behind it is dark.
-    // Without its card it shows its name, and neither an icon nor a caption.
     tile.color=0;
     tile.opacity=100;
+    tile.full=false;
+    // Its icon grows with the smaller side of the tile, unless it has a zoom of its own.
+    for (const auto& [wide,high,places]:{std::tuple{1,1,1},{3,1,1},{2,3,2},{3,3,3}}) {
+        tile.width=wide;
+        tile.height=high;
+        assert(iconZoom(style,tile)==places*style.zoom);
+        tile.scale=40;
+        assert(iconZoom(style,tile)==40);
+        tile.scale=0;
+    }
     const auto icon=std::make_shared<Bitmap>(32,32,PixelFormat32bppPARGB),photo=std::make_shared<Bitmap>(60,30,PixelFormat32bppPARGB);
     {Graphics g(icon.get());g.Clear(Color(0xffff0000));}
     {Graphics g(photo.get());g.Clear(Color(0xff00ff00));}
     cards::Card shown;
-    shown.height=146;
-    shown.body.children=body(picture+L",{\"type\":\"TextBlock\",\"text\":\"Words\"}");
+    shown.body.children=body(picture+L","+titled+L","+row({word(L"10",L",\"size\":\"extraLarge\""),word(L"°C"),word(L"Rain")}));
     shown.pictures[L"https://example.com/a.png"]=photo;
-    const auto count=[&](const cards::Card* content,TilePart part,auto test) {
-        Bitmap bitmap(300,146,PixelFormat32bppPARGB);
+    const auto count=[&](Span size,const cards::Card* content,TilePart part,auto test) {
+        const int w=size.across*128-4,h=size.down*128-4;
+        tile.width=size.across;
+        tile.height=size.down;
+        Bitmap bitmap(w,h,PixelFormat32bppPARGB);
         {
             Graphics g(&bitmap);
-            drawTile(g,style,tile,icon,RectF(0,0,300,146),false,false,{2,1},part,{},content);
+            drawTile(g,style,tile,icon,RectF(0,0,static_cast<float>(w),static_cast<float>(h)),false,false,size,part,{},content);
         }
-        return points(bitmap,{0,0,300,146},test);
+        return points(bitmap,{0,0,w,h},test);
     };
     const auto red=[](const Color& pixel) {return pixel.GetRed()>200 && pixel.GetGreen()<40;};
     const auto green=[](const Color& pixel) {return pixel.GetGreen()>200 && pixel.GetRed()<40;};
     const auto white=[](const Color& pixel) {return pixel.GetRed()>160 && pixel.GetGreen()>160;};
-    assert(count(nullptr,TilePart::Whole,red)==0 && count(nullptr,TilePart::Whole,white)>10 && count(nullptr,TilePart::Ground,white)==0);
-    assert(count(&shown,TilePart::Whole,red)==0 && std::abs(count(&shown,TilePart::Whole,green)-1800)<100 && count(&shown,TilePart::Whole,white)>20);
-    assert(count(&shown,TilePart::Ground,white)==0 && count(&shown,TilePart::Ground,green)>1000);
-    assert(count(&shown,TilePart::Caption,green)==0 && count(&shown,TilePart::Caption,white)>20);
-    std::cout << "PASS widgets: template language, dates, elements, places, scale, size asked for, page to open, vector pictures, name until the card comes\n";
+    constexpr auto Whole=TilePart::Whole,Ground=TilePart::Ground,Caption=TilePart::Caption;
+    for (const Span size:{Span{1,1},{2,1},{1,2},{2,3},{3,2},{3,3}}) {
+        // The icon, square and as large as its places, with the words in what is left of the tile.
+        const bool square=size.across==size.down;
+        const int places=std::min(size.across,size.down),side=(places*128-4)*50/100;
+        const int whole=count(size,&shown,Whole,red);
+        assert(std::abs(whole-side*side)<side*4 && count(size,&shown,Ground,red)==whole && count(size,&shown,Caption,red)==0);
+        assert(count(size,&shown,Whole,green)==0); // The pictures of a card wait for it to open.
+        assert(count(size,&shown,Ground,white)==0 && (square || count(size,&shown,Caption,white)>40));
+        // Without its card, the name takes the same place.
+        assert(count(size,nullptr,Whole,red)==whole && count(size,nullptr,Ground,white)==0 && (square || count(size,nullptr,Whole,white)>40));
+        // The label is for a tile that has no words.
+        style.labels=Never;
+        assert(!square || count(size,&shown,Whole,white)==0);
+        // The weather shows the sky of now, with its degrees.
+        const auto id=std::exchange(tile.app.id,L"widget:App!!Widgets!!WeatherWidget");
+        assert(count(size,&shown,Whole,red)==0 && count(size,&shown,Ground,green)>300 && count(size,&shown,Ground,white)==0);
+        assert(count(size,&shown,Caption,white)>15 && count(size,nullptr,Ground,red)==whole);
+        tile.app.id=id;
+        style.labels=Always;
+    }
+    // In full, the widget fills the tile, without an icon or a label. Until it comes, its name does.
+    tile.full=true;
+    shown.height=146;
+    const int photos=static_cast<int>(1800*(252.f/300)*(252.f/300));
+    assert(count({2,1},&shown,Whole,red)==0 && std::abs(count({2,1},&shown,Whole,green)-photos)<100 && count({2,1},&shown,Whole,white)>20);
+    assert(count({2,1},&shown,Ground,white)==0 && count({2,1},&shown,Ground,green)>1000);
+    assert(count({2,1},&shown,Caption,green)==0 && count({2,1},&shown,Caption,white)>20);
+    assert(count({2,1},nullptr,Whole,red)==0 && count({2,1},nullptr,Whole,white)>40 && count({2,1},nullptr,Ground,white)==0);
+    std::cout << "PASS widgets: template language, dates, elements, places, scale, page to open, summary, vector pictures, icon and words of each shape of tile, size asked for in full\n";
 }
 
 // A partial repaint has to erase the old floating tile and draw its new

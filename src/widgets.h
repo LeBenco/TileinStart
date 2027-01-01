@@ -1,12 +1,13 @@
 #pragma once
 #include "card.h"
 #include <array>
+#include <optional>
 #include <tuple>
 
 // The widgets of Windows 11, each on a tile of its own. Microsoft does not document how a program
 // other than Windows hosts them: a version of Windows may refuse it one day. None is then
-// offered and their tiles only show their names, as happens before Windows 11, without the widget
-// service, or when this program is not installed as a package.
+// offered and their tiles say nothing of their contents, as happens before Windows 11, without the
+// widget service, or when this program is not installed as a package.
 namespace tis::widgets {
 // The page of the Microsoft Store with the applications that have widgets, by the link that the
 // help of Windows gives.
@@ -22,10 +23,17 @@ struct Offer {
 struct Choice {
     wstring id;
     int size=0;       // 0 to 2: small, medium or large.
-    bool light=false; // The tile has a light ground.
+    bool light=false; // It stands on a light ground.
     bool operator==(const Choice& other) const {return id==other.id && size==other.size && light==other.light;}
     bool operator<(const Choice& other) const {return std::tie(id,size,light)<std::tie(other.id,other.size,other.light);}
 };
+// The icon that the application of a widget gives it: a file, and the package that holds it.
+struct Logo {
+    wstring package;
+    fs::path folder;
+    wstring file; // In that folder, without the qualifiers that its name can have there.
+};
+std::optional<Logo> logo(const wstring& id); // Called from any thread.
 
 // All of these are called from the interface thread. Windows is only called from another one,
 // which starts the first time that something is asked. It posts the message to the window when
