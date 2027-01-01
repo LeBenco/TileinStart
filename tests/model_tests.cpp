@@ -151,6 +151,28 @@ int main() {
         assert(again.groups[0].tiles[1].labels==Always && again.groups[0].tiles[2].labels==Never);
         std::cout << "PASS legacy label migration and explicit tile settings after reload\n";
     }
+    {
+        // Windows refuses to replace a file that another program reads. The layout waits for the
+        // end of a short reading, and says so when it does not end.
+        const Layout before;
+        before.save(path);
+        const auto read=[&] {return CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);};
+        auto reader=read();
+        assert(reader!=INVALID_HANDLE_VALUE);
+        std::thread end([&] {Sleep(150);CloseHandle(reader);});
+        l.save(path);
+        end.join();
+        assert(Layout::load(path).groups.size()==2);
+        reader=read();
+        bool refused=false;
+        try {before.save(path);}
+        catch (const std::exception&) {refused=true;}
+        CloseHandle(reader);
+        assert(refused && Layout::load(path).groups.size()==2);
+        fs::remove(path);
+        fs::remove(path.native()+L".tmp");
+        std::cout << "PASS layout saved while another program reads it\n";
+    }
     l.save(path);
     l=Layout::load(path);
     fs::remove(path);

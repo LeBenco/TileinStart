@@ -421,6 +421,17 @@ static void readSections(const JsonObject& o,Tile& folder) {
     if (total!=folder.children.size()) folder.sections.clear();
     folder.tidy();
 }
+// Windows does not replace a file while another program reads it, as an antivirus or a backup
+// does. That only lasts for a moment.
+static bool replaceFile(const fs::path& draft,const fs::path& file) {
+    for (int tries=0;tries<10;++tries) {
+        if (tries) Sleep(50);
+        if (MoveFileExW(draft.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return true;
+        const auto error=GetLastError();
+        if (error!=ERROR_ACCESS_DENIED && error!=ERROR_SHARING_VIOLATION) return false;
+    }
+    return false;
+}
 void Layout::save(const fs::path& path) const {
     JsonObject root;
     // Releases without folders reject version 2 and leave the file intact.
@@ -474,7 +485,7 @@ void Layout::save(const fs::path& path) const {
     std::ofstream file(tmp,std::ios::binary);
     file.write(bytes.data(),bytes.size());
     file.close();
-    if (!file || !MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+    if (!file || !replaceFile(tmp,path))
         throw std::runtime_error("save failed");
 }
 Layout Layout::load(const fs::path& path) {
