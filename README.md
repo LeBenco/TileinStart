@@ -64,7 +64,7 @@ On Windows 11, the menu can show widgets: weather, stocks, sports and others tha
 
 A widget has two modes. To switch between them, right-click its tile and choose **Customize…**:
 
-- **Icon**, the default: the tile shows the icon of the widget, and a longer tile also shows its main information. The weather icon follows the current weather, with the temperature beside it. Click the tile to close the menu and open the widget in its own window. **Size when opened** selects how much it shows, among the sizes that the widget offers: small, medium or large. That window closes when you click elsewhere or press Escape.
+- **Icon**, the default: the tile shows the icon of the widget, and a longer tile also shows its main information. The weather icon follows the current weather, with the temperature beside it, and a large weather tile ends with the next days. Click the tile to close the menu and open the widget in its own window. **Size when opened** selects how much it shows, among the sizes that the widget offers: small, medium or large. That window closes when you click elsewhere or press Escape.
 - **Full widget**: the tile shows the widget itself. It takes at least two places across. A larger tile shows the widget larger, or shows more of it, depending on its shape.
 
 In both modes, click the widget to open the page it links to.

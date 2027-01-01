@@ -2514,6 +2514,9 @@ static void checkWidgets() {
     assert(asks({1,1},largestWidget,false));
     tile.opens=0;
     assert(asks({1,1},0,false) && asks({3,3},0,false) && asks({3,1},largestWidget,false));
+    tile.app.id=L"widget:App!!Widgets!!WeatherWidget";
+    assert(widgetOf(style,tile,{1,1})->size==0 && widgetOf(style,tile,{3,3})->size==largestWidget);
+    tile.app.id=L"widget:Weather";
     tile.opens=largestWidget;
     style.folderColor=0xffffff;
     style.folderOpacity=100;
@@ -2545,8 +2548,10 @@ static void checkWidgets() {
     cards::Card shown;
     shown.body.children=body(picture+L","+titled+L","+row({word(L"10",L",\"size\":\"extraLarge\""),word(L"°C"),word(L"Rain")}));
     shown.pictures[L"https://example.com/a.png"]=photo;
-    // The same without the last word.
-    cards::Card silent=shown;
+    // The same with the days to come, and without the last word.
+    cards::Card longer=shown,silent=shown;
+    const wstring coming=picture+L","+word(L"Mon")+L","+word(L"8°")+L","+word(L"4°");
+    longer.body.children=body(picture+L","+titled+L","+row({word(L"10",L",\"size\":\"extraLarge\""),word(L"°C"),word(L"Rain")})+L","+row({coming,coming,coming,coming,coming}));
     silent.body.children=body(picture+L","+titled+L","+row({word(L"10",L",\"size\":\"extraLarge\""),word(L"°C")}));
     const auto count=[&](Span size,const cards::Card* content,TilePart part,auto test) {
         const int w=size.across*128-4,h=size.down*128-4;
@@ -2576,11 +2581,13 @@ static void checkWidgets() {
         // The label is for a tile that has no words.
         style.labels=Never;
         assert(!square || count(size,&shown,Whole,white)==0);
-        // The weather shows the sky of now, with its degrees.
+        // The weather shows the sky of now, never stretched, with its degrees. A large tile ends with the days to come.
         const auto id=std::exchange(tile.app.id,L"widget:App!!Widgets!!WeatherWidget");
         assert(count(size,&shown,Whole,red)==0 && count(size,&shown,Ground,green)>300 && count(size,&shown,Ground,white)==0);
         assert(count(size,&shown,Caption,white)>15 && count(size,nullptr,Ground,red)==whole);
-        assert(square || count(size,&shown,Caption,white)>count(size,&silent,Caption,white));
+        const int days=size.across*size.down<5?0:size.across==2?4:5,skies=count(size,&longer,Ground,green)-days*32*16;
+        assert(skies>300 && skies<=60*30 && count(size,&longer,Ground,white)==0 && (days==0 || count(size,&longer,Caption,white)>count(size,&shown,Caption,white)));
+        assert((size.across==1 && size.down==1) || count(size,&shown,Caption,white)>count(size,&silent,Caption,white));
         tile.app.id=id;
         style.labels=Always;
     }
@@ -2592,7 +2599,7 @@ static void checkWidgets() {
     assert(count({2,1},&shown,Ground,white)==0 && count({2,1},&shown,Ground,green)>1000);
     assert(count({2,1},&shown,Caption,green)==0 && count({2,1},&shown,Caption,white)>20);
     assert(count({2,1},nullptr,Whole,red)==0 && count({2,1},nullptr,Whole,white)>40 && count({2,1},nullptr,Ground,white)==0);
-    std::cout << "PASS widgets: template language, dates, elements, places, scale, page to open, summary, vector pictures, icon and words of each shape of tile, size asked for in full\n";
+    std::cout << "PASS widgets: template language, dates, elements, places, scale, page to open, summary, vector pictures, icon and words of each shape of tile, sky and days of the weather, size asked for in full\n";
 }
 
 // A partial repaint has to erase the old floating tile and draw its new

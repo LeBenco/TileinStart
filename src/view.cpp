@@ -218,13 +218,19 @@ static int widgetSize(Span tile) {
     while (size && scale(size)<.95f*scale(0)) --size;
     return size;
 }
+// Microsoft's weather widget, whose tile says what its card says.
+static bool isWeather(const Tile& t) {
+    constexpr std::wstring_view name=L"!!WeatherWidget";
+    return t.app.id.size()>=name.size() && t.app.id.compare(t.app.id.size()-name.size(),name.size(),name)==0;
+}
 std::optional<widgets::Choice> widgetOf(const Appearance& a,const Tile& t,Span size) {
     if (!t.widget()) return {};
     auto id=t.app.id.substr(wcslen(widgetPrefix));
     if (t.full) return widgets::Choice{std::move(id),widgetSize(size),isLight(groundOf(a,t))};
-    // It opens on the ground of an open folder. A longer tile takes its lines from the largest
-    // size, which says the most.
-    return widgets::Choice{std::move(id),size.across==size.down?t.opens:largestWidget,isLight(folderFill(a))};
+    // It opens on the ground of an open folder. A tile that says more than its icon takes its lines
+    // from the largest size, which says the most.
+    const bool alone=size.across==size.down && (size.across==1 || !isWeather(t));
+    return widgets::Choice{std::move(id),alone?t.opens:largestWidget,isLight(folderFill(a))};
 }
 std::shared_ptr<const cards::Card> cardOf(const Appearance& a,const Tile& t,Span size) {
     const auto choice=widgetOf(a,t,size);
@@ -288,8 +294,7 @@ static const cards::Element* firstPicture(const cards::Element& element) {
     return nullptr;
 }
 static std::optional<Weather> weatherOf(const Tile& t,const cards::Card& card,const vector<cards::Line>& lines,const vector<cards::Line>& town) {
-    constexpr std::wstring_view name=L"!!WeatherWidget";
-    if (t.app.id.size()<name.size() || t.app.id.compare(t.app.id.size()-name.size(),name.size(),name)!=0) return {};
+    if (!isWeather(t)) return {};
     const auto* sky=firstPicture(card.body);
     const auto picture=sky?card.pictures.find(sky->address):card.pictures.end();
     auto at=std::find_if(lines.begin(),lines.end(),[](const auto& line) {return line.front().size>=28;});
@@ -303,21 +308,55 @@ static std::optional<Weather> weatherOf(const Tile& t,const cards::Card& card,co
     now.words.insert(now.words.end(),town.begin(),town.end());
     return now;
 }
+// The days to come end the large card: a row of them, each with its name, its sky and its degrees.
+static const cards::Element* daysOf(const cards::Element& element) {
+    for (auto child=element.children.rbegin();child!=element.children.rend();++child) if (const auto* inside=daysOf(*child)) return inside;
+    return element.kind==cards::Kind::Row && element.children.size()>2 &&
+        std::all_of(element.children.begin(),element.children.end(),[](const auto& day) {return firstPicture(day)!=nullptr;})?&element:nullptr;
+}
+static void drawDays(Graphics& g,const cards::Card& card,const cards::Element& days,const RectF& r,TilePart part,bool light) {
+    const float zoom=std::min(1.f,r.Height/100),sky=32*zoom,line=20*zoom; // The places of a small screen are smaller.
+    const auto count=std::min(days.children.size(),static_cast<size_t>(r.Width/(60*zoom)));
+    const float across=(r.Width-10)/static_cast<float>(count),top=r.Y+(r.Height-sky-3*line)/2;
+    for (size_t i=0;i<count;++i) {
+        const auto lines=cards::summary(days.children[i]);
+        const float x=r.X+5+across*static_cast<float>(i);
+        const auto picture=card.pictures.find(firstPicture(days.children[i])->address);
+        if (part!=TilePart::Caption && picture!=card.pictures.end() && picture->second) {
+            auto& image=*picture->second;
+            const float w=static_cast<float>(image.GetWidth()),h=static_cast<float>(image.GetHeight()),ratio=sky/std::max(w,h);
+            drawPicture(g,image,{x+(across-w*ratio)/2,top+line+(sky-h*ratio)/2,w*ratio,h*ratio},whole(image));
+        }
+        if (part!=TilePart::Ground) for (size_t j=0;j<std::min<size_t>(lines.size(),3);++j)
+            cards::write(g,{lines[j]},{x,top+line*static_cast<float>(j)+(j>0?sky:0),across,line},zoom,light,true);
+    }
+}
 // The icon of a widget, as large as its tile allows the smaller way. In a longer tile, what the
 // widget has to say takes the rest.
-static void drawWidget(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,const RectF& r,Span size,TilePart part,const cards::Card* card,unsigned text) {
+static void drawSummary(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,const RectF& r,Span size,TilePart part,const cards::Card* card,unsigned text) {
     auto lines=card?cards::summary(card->body):vector<cards::Line>();
     // The icon already tells which widget it is, so its title leaves the place to what it says.
     const auto titles=std::stable_partition(lines.begin(),lines.end(),[](const auto& line) {return !line.front().title;});
     const vector<cards::Line> title(titles,lines.end());
     if (titles!=lines.begin()) lines.erase(titles,lines.end());
     const auto weather=card?weatherOf(t,*card,lines,title):std::nullopt;
-    const auto& shown=weather && t.image.empty()?weather->sky:image; // Its user may prefer another.
+    const bool sky=weather && t.image.empty(); // Its user may prefer another picture.
+    const auto& shown=sky?weather->sky:image;
     const int places=std::min(size.across,size.down);
     const bool wide=size.across>size.down,tall=size.down>size.across;
     auto icon=iconArea(a,t,shown,{r.X,r.Y,wide?r.Height:r.Width,tall?r.Width:r.Height},{places,places});
     // Nearer to the edge, it leaves more room to the text.
     if (wide) icon.X=r.X+(icon.X-r.X)*.6f;
+    const float high=icon.Height;
+    if (sky) {
+        // This picture only comes in a small size: it stays sharp, and what goes with it grows.
+        Matrix scale;
+        float drawn[6]{};
+        g.GetTransform(&scale);
+        scale.GetElements(drawn);
+        const float most=static_cast<float>(std::max(shown->GetWidth(),shown->GetHeight()))/drawn[0];
+        if (most<std::max(icon.Width,icon.Height)) icon=smallIcon(icon,{icon.X+icon.Width/2,icon.Y+icon.Height/2},most);
+    }
     const auto figure=[&](float height) {
         cards::Element degrees;
         degrees.kind=cards::Kind::Text;
@@ -327,17 +366,24 @@ static void drawWidget(Graphics& g,const Appearance& a,const Tile& t,const Pictu
         return degrees;
     };
     const bool light=text!=0xffffff;
+    // The text grows with the icon, but less: a larger tile also says more.
+    const float zoom=1+.35f*static_cast<float>(places-1);
     if (!wide && !tall) {
+        const bool words=weather && places>1 && !weather->words.empty();
         if (weather) {
-            // Both side by side, in the middle of the tile.
-            const float gap=icon.Width*.06f,height=icon.Height*.5f,across=height*(.56f*static_cast<float>(weather->degrees.size())-.16f);
+            // Both side by side, in the middle of the tile, or above what else a large one says.
+            if (words) icon.Y-=r.Height*.14f;
+            const float gap=high*.06f,height=high*.5f,across=height*(.56f*static_cast<float>(weather->degrees.size())-.16f);
             const float fit=std::min(1.f,(r.Width-12)/(icon.Width+gap+across));
             icon={icon.X+icon.Width/2-(icon.Width+gap+across)*fit/2,icon.Y+icon.Height*(1-fit)/2,icon.Width*fit,icon.Height*fit};
             const float line=height*fit*1.4f;
             if (part!=TilePart::Ground) cards::write(g,{{figure(height*fit)}},{icon.GetRight()+gap*fit,icon.Y+(icon.Height-line)/2,r.GetRight()-icon.GetRight()-gap*fit,line},1,light,false);
         }
         if (part!=TilePart::Caption) drawIcon(g,t,shown,icon,text);
-        if (showsLabel(a,t)) tileCaption(g,t.title,icon.GetBottom(),r,text,part);
+        if (words) {
+            const float from=icon.Y+(icon.Height+high*.7f)/2+4*zoom;
+            if (part!=TilePart::Ground) cards::write(g,weather->words,{r.X+9,from,r.Width-18,r.GetBottom()-8-from},zoom,light,true);
+        } else if (showsLabel(a,t)) tileCaption(g,t.title,icon.GetBottom(),r,text,part);
         return;
     }
     if (part!=TilePart::Caption) drawIcon(g,t,shown,icon,text);
@@ -352,9 +398,21 @@ static void drawWidget(Graphics& g,const Appearance& a,const Tile& t,const Pictu
         name.bold=true;
         lines={{name}};
     }
-    // The text grows with the icon, but less: a larger tile also says more.
-    const float zoom=1+.35f*static_cast<float>(places-1),from=wide?icon.GetRight()+10*zoom:icon.GetBottom()+6*zoom;
+    const float from=wide?icon.GetRight()+10*zoom:icon.GetBottom()+6*zoom;
     cards::write(g,lines,wide?RectF(from,r.Y+8,r.GetRight()-9-from,r.Height-16):RectF(r.X+9,from,r.Width-18,r.GetBottom()-8-from),zoom,light,tall);
+}
+static void drawWidget(Graphics& g,const Appearance& a,const Tile& t,const Picture& image,const RectF& r,Span size,TilePart part,const cards::Card* card,unsigned text) {
+    const auto* days=card && isWeather(t) && std::min(size.across,size.down)>1 && size.across*size.down>4?daysOf(card->body):nullptr;
+    if (!days) {
+        drawSummary(g,a,t,image,r,size,part,card,text);
+        return;
+    }
+    // They take the last places of a large tile. The others are those of a tile less high.
+    auto shorter=t;
+    shorter.height=--size.down;
+    const float high=r.Height*static_cast<float>(size.down)/static_cast<float>(size.down+1);
+    drawSummary(g,a,shorter,image,{r.X,r.Y,r.Width,high},size,part,card,text);
+    drawDays(g,*card,*days,{r.X,r.Y+high,r.Width,r.Height-high},part,text!=0xffffff);
 }
 RectF playerButton(const players::Track& track,const RectF& tile,Span size,players::Button button) {
     const bool next=button==players::Button::Next;
