@@ -4,6 +4,7 @@
 #include "start_actions.h"
 #include "language.h"
 #include "icons.h"
+#include "svg.h"
 #include <wil/resource.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -932,7 +933,8 @@ Picture picture(const std::string& file) {
     stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(file.data()),static_cast<UINT>(file.size())));
     if (!stream) return {};
     Gdiplus::Bitmap source(stream.Get());
-    return reduced(source,720);
+    auto result=reduced(source,720);
+    return result?result:drawing(file);
 }
 Picture picture(const Tile& t,bool trim) {
     using namespace Gdiplus;

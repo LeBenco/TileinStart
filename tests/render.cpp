@@ -2461,6 +2461,14 @@ static void checkWidgets() {
     place(tall,300,146);
     assert(tall.scale<=.7f && tall.scale>.6f);
 
+    // A vector picture is drawn whole and with its proportions, whatever size it names.
+    for (const char* size:{"","width='20' height='10'","width='2cm' height='1cm' viewBox='0 0 20 10'"}) {
+        const auto vector=tis::picture("<?xml version='1.0'?><svg xmlns='http://www.w3.org/2000/svg' "+std::string(*size?size:"viewBox='0 0 20 10'")+"><rect width='20' height='10' fill='#f00'/></svg>");
+        assert(vector && vector->GetWidth()==256 && vector->GetHeight()==256);
+        assert(std::abs(points(*vector,{0,0,256,256},[](const Color& pixel) {return pixel.GetA()==255 && pixel.GetRed()==255;})-256*128)<600);
+    }
+    for (const char* broken:{"","<svg","<svg xmlns='http://www.w3.org/2000/svg'><rect","words"}) assert(!tis::picture(std::string(broken)));
+
     // The tile. Its height gives the size of the widget.
     Appearance style;
     style.labels=Always;
@@ -2503,7 +2511,7 @@ static void checkWidgets() {
     assert(count(&shown,TilePart::Whole,red)==0 && std::abs(count(&shown,TilePart::Whole,green)-1800)<100 && count(&shown,TilePart::Whole,white)>20);
     assert(count(&shown,TilePart::Ground,white)==0 && count(&shown,TilePart::Ground,green)>1000);
     assert(count(&shown,TilePart::Caption,green)==0 && count(&shown,TilePart::Caption,white)>20);
-    std::cout << "PASS widgets: template language, dates, elements, places, scale, size asked for, page to open, name until the card comes\n";
+    std::cout << "PASS widgets: template language, dates, elements, places, scale, size asked for, page to open, vector pictures, name until the card comes\n";
 }
 
 // A partial repaint has to erase the old floating tile and draw its new
