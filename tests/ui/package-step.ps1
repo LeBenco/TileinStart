@@ -1,9 +1,9 @@
 # The package test, as it runs on the desktop of the test machine (see Run-PackageTest.ps1).
 # Installs the previous package when one is given, updates it to the new one, starts the
 # application from its Start entry, closes it, removes the package. When the setup program is
-# given, the new package is installed by it, and over a running application when there is a
-# previous package: the setup program closes it. Everything it adds to the
-# machine is removed at the end. Writes journal.txt and, last, summary.txt: PASS or FAIL.
+# given, its window updates the previous package over the running application, then installs the
+# new one again, and for the first time. It also installs it without a window. Everything it adds
+# to the machine is removed at the end. Writes journal.txt and, last, summary.txt: PASS or FAIL.
 #
 # What starts at sign-in takes two runs, with a restart of the machine between them. BeforeSignIn
 # turns Tile in Start on, in the previous package when there is one, and leaves the new package
@@ -39,14 +39,17 @@ public static class Desktop {
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string type, string title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr w, System.Text.StringBuilder l, uint flags, uint wait, out IntPtr result);
-    // The settings: the visible dialog that has their tabs (STYLE_TABS in src\menu.h).
-    public static IntPtr Settings() {
+    // The visible dialog that has this control.
+    static IntPtr Dialog(int control) {
         for (IntPtr found = IntPtr.Zero; (found = FindWindowExW(IntPtr.Zero, found, "#32770", null)) != IntPtr.Zero;)
-            if (IsWindowVisible(found) && GetDlgItem(found, 1051) != IntPtr.Zero) return found;
+            if (IsWindowVisible(found) && GetDlgItem(found, control) != IntPtr.Zero) return found;
         return IntPtr.Zero;
     }
+    public static IntPtr Settings() { return Dialog(1051); } // STYLE_TABS in src\menu.h
+    public static IntPtr Setup() { return Dialog(116); } // SETUP_PANEL in packaging\setup.h
+    public static bool Shows(IntPtr dialog, int id) { return IsWindowVisible(GetDlgItem(dialog, id)); }
     public static string Text(IntPtr dialog, int id) {
-        var text = new System.Text.StringBuilder(300); IntPtr unused;
+        var text = new System.Text.StringBuilder(2000); IntPtr unused;
         SendMessageTimeoutW(GetDlgItem(dialog, id), 0x000D, (IntPtr)text.Capacity, text, 2, 5000, out unused);
         return text.ToString();
     }
@@ -98,6 +101,10 @@ function Install([string]$file, [version]$version, [string]$label) {
         Expect ($done.ExitCode -eq 0) "$label`: the setup program ended with code $($done.ExitCode)"
         Note "$label`: the setup program installed the package"
     } else { Add-AppxPackage -Path (Join-Path $Root $file) -ForceApplicationShutdown }
+    Find-Entry $version $label
+}
+# The entry of the Start menu for the package that was just installed, once both are checked.
+function Find-Entry([version]$version, [string]$label) {
     $found = Installed
     Expect ($found.Count -eq 1 -and [version]$found[0].Version -eq $version) "$label`: Windows has $(@($found | ForEach-Object { $_.PackageFullName }) -join ', ') after the installation of version $version"
     Note "$label`: installed $($found[0].PackageFullName)"
@@ -106,6 +113,58 @@ function Install([string]$file, [version]$version, [string]$label) {
     Expect ($entry.Count -eq 1) "$label`: the Start menu has $($entry.Count) entries for the package"
     Note "$label`: Start entry `"$($entry[0].Name)`" $($entry[0].AppID)"
     $entry[0].AppID
+}
+# Goes through the window of the setup program as its user would: its first page, which must name
+# these versions, its button, then its last page. On a first installation, it asks for Tile in
+# Start at every sign-in.
+function Install-ByWindow([string[]]$named, [string]$label) {
+    Expect ([Desktop]::Setup() -eq [IntPtr]::Zero) "$label`: a setup window is already open"
+    $process = Start-Process -FilePath $setup -PassThru
+    [void]$process.Handle # Kept, or its exit code is lost.
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (($window = [Desktop]::Setup()) -eq [IntPtr]::Zero) {
+        Expect (!$process.HasExited -and $clock.Elapsed.TotalSeconds -lt 60) "$label`: the setup program did not open its window"
+        Start-Sleep -Milliseconds 100
+    }
+    Start-Sleep -Milliseconds 500
+    $said = "$([Desktop]::Text($window, 105)). $([Desktop]::Text($window, 106))" # SETUP_HEADING, SETUP_SUBHEADING
+    Note "$label`: the window opened in $($clock.ElapsedMilliseconds) ms: $said"
+    foreach ($one in $named) { Expect ($said -like "*$one*") "$label`: the window does not name version $one" }
+    Expect ([Desktop]::Shows($window, 109) -eq !$named.Count) "$label`: only a first installation asks when to start" # SETUP_ALWAYS
+    if (!$named.Count) { [Desktop]::Press($window, 109) }
+    [Desktop]::Press($window, 1)
+    $clock.Restart()
+    # Its last page has no Cancel button.
+    while ([Desktop]::Shows($window, 2)) {
+        Expect (!$process.HasExited -and $clock.Elapsed.TotalSeconds -lt 180) "$label`: the setup program did not reach its last page: $([Desktop]::Text($window, 114))"
+        Start-Sleep -Milliseconds 100
+    }
+    $details = [Desktop]::Text($window, 114) -replace '\s*[\r\n]+\s*', ' | ' # SETUP_DETAILS
+    Note "$label`: $([Desktop]::Text($window, 105)) after $($clock.ElapsedMilliseconds) ms: $details"
+    Expect (![Desktop]::Shows($window, 114)) "$label`: the setup program could not install the package: $details"
+    [Desktop]::Press($window, 1)
+    Expect ($process.WaitForExit(15000)) "$label`: the setup program did not close"
+    Expect ($process.ExitCode -eq 0) "$label`: the setup program ended with code $($process.ExitCode)"
+}
+# The setup program has started the application: out of sight, in use now and at every sign-in.
+function Expect-Hidden([version]$version, [string]$label) {
+    $entry = Find-Entry $version $label
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (($menu = [Desktop]::FindWindowW('TileinStart.Menu', [NullString]::Value)) -eq [IntPtr]::Zero) {
+        Expect ($clock.Elapsed.TotalSeconds -lt 120) "$label`: the setup program did not start the application"
+        Start-Sleep -Milliseconds 250
+    }
+    Start-Sleep -Seconds 3
+    Expect (![Desktop]::IsWindowVisible($menu) -and [Desktop]::Settings() -eq [IntPtr]::Zero) "$label`: the application shows itself"
+    $settings = Open-Settings $entry $label
+    Expect-Start $settings $true $label
+    [Desktop]::Press($settings, 2)
+    Start-Sleep -Seconds 1
+}
+function Remove-Installed([string]$label) {
+    Remove-AppxPackage -Package (Installed)[0].PackageFullName
+    Expect ((Installed).Count -eq 0) "$label`: the package is still there after its removal"
+    Expect ((Running).Count -eq 0) "$label`: the application still runs after the removal of its package"
 }
 # Opens the settings by the Start entry, whether the application runs or not.
 function Open-Settings([string]$entry, [string]$label) {
@@ -192,42 +251,50 @@ if ($Phase -eq 'AfterSignIn') { try {
         $old = Install 'previous.msix' $previous.Version 'previous'
         Start-ThenClose $old $previous.Version 'previous'
         if ($bySetup) {
-            # The setup program updates over a running application: it closes it.
-            Start-Process "shell:AppsFolder\$old"
-            $clock = [Diagnostics.Stopwatch]::StartNew()
-            while ((Running).Count -eq 0 -and $clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 250 }
-            Expect ((Running).Count -eq 1) 'update: the previous version did not start before the setup program'
+            # The setup program updates over a running application: it closes it, then opens it
+            # as it was, here with its settings.
+            [void](Open-Settings $old 'before the update')
             Start-Sleep -Seconds 2
+            Install-ByWindow @($previous.Version, $new.Version) 'update'
+            $entry = Find-Entry $new.Version 'update'
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            while ([Desktop]::Settings() -eq [IntPtr]::Zero) {
+                Expect ($clock.Elapsed.TotalSeconds -lt 120) 'update: the settings that were open did not come back'
+                Start-Sleep -Milliseconds 250
+            }
+            Wait-ThenClose $new.Version 'update, settings open again' $clock
+        } else {
+            $entry = Install 'new.msix' $new.Version 'update'
+            Expect ((Running).Count -eq 0) 'update: the application still runs after its update'
         }
-        $entry = Install 'new.msix' $new.Version 'update'
-        Expect ((Running).Count -eq 0) 'update: the application still runs after its update'
         Start-ThenClose $entry $new.Version 'update'
         # A shortcut or a pin made with the previous version names its entry.
         if ($old -cne $entry) { Start-ThenClose $old $new.Version 'update, by the entry of the previous version' }
-        $steps = "updated from $($previous.Version)$(if ($bySetup) { ' by the setup program, over the running application' }), started, closed, removed"
+        $steps = "updated from $($previous.Version)$(if ($bySetup) { ' by the setup window, over the running application' }), started, closed, removed"
     } else {
         Note 'no previous package: the update is not tested'
         $entry = Install 'new.msix' $new.Version 'installation'
         if ($bySetup) { $steps = 'installed by the setup program, started, closed, removed' }
         Start-ThenClose $entry $new.Version 'installation'
     }
-    if ($Phase -eq 'Package') {
-        Remove-AppxPackage -Package (Installed)[0].PackageFullName
-        Expect ((Installed).Count -eq 0) 'the package is still there after its removal'
-        Expect ((Running).Count -eq 0) 'the application still runs after the removal of its package'
-    }
+    if ($Phase -eq 'Package') { Remove-Installed 'removal' }
     if ($bySetup -and $Phase -eq 'Package') {
-        # As a user runs it on a machine that trusts the certificate: nothing is asked, the
-        # package is installed and the application starts.
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        $done = Start-Process -FilePath $setup -Wait -PassThru
-        Expect ($done.ExitCode -eq 0) "the setup program, run as a user does, ended with code $($done.ExitCode)"
-        $found = Installed
-        Expect ($found.Count -eq 1 -and [version]$found[0].Version -eq $new.Version) 'the setup program, run as a user does, did not install the package'
-        Wait-ThenClose $new.Version 'setup program run as a user does' $clock
-        Remove-AppxPackage -Package (Installed)[0].PackageFullName
-        Expect ((Installed).Count -eq 0) 'the package is still there after its second removal'
-        $steps += ', installed again and started by the setup program, removed'
+        # Without a window, then over the same version. Neither starts what did not run.
+        [void](Install 'new.msix' $new.Version 'without a window')
+        Install-ByWindow @($new.Version) 'same version'
+        [void](Find-Entry $new.Version 'same version')
+        Start-Sleep -Seconds 3
+        Expect ((Running).Count -eq 0) 'same version: the setup program started the application, which did not run'
+        Remove-Installed 'second removal'
+        # The first installation, with Tile in Start at every sign-in.
+        Install-ByWindow @() 'first installation'
+        Expect-Hidden $new.Version 'first installation'
+        # Once more, over the menu in use: it comes back, and what was chosen stands.
+        Install-ByWindow @($new.Version) 'over the menu in use'
+        Expect-Hidden $new.Version 'over the menu in use'
+        Wait-ThenClose $new.Version 'over the menu in use' ([Diagnostics.Stopwatch]::StartNew())
+        Remove-Installed 'last removal'
+        $steps += ', installed by the setup program without a window, again and for the first time, removed'
     }
     $verdict = "PASS $($new.Name) $($new.Version): $steps"
 } catch {
