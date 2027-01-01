@@ -295,7 +295,8 @@ static std::optional<Weather> weatherOf(const Tile& t,const cards::Card& card,co
     auto at=std::find_if(lines.begin(),lines.end(),[](const auto& line) {return line.front().size>=28;});
     if (picture==card.pictures.end() || !picture->second || at==lines.end()) return {};
     Weather now{picture->second,at->front().text+L"°"};
-    // The unit, if it stands apart, is the one of the region.
+    // The unit, if it stands apart, is the one of the region. A warning can follow it on the same line.
+    for (const auto& also:*at) if (&also!=&at->front() && also.text.front()!=L'°') now.words.push_back({also});
     ++at;
     if (at!=lines.end() && at->front().text.front()==L'°') ++at;
     for (int i=0;i<2 && at!=lines.end() && at->size()==1;++i,++at) now.words.push_back(*at);

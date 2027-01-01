@@ -2545,6 +2545,9 @@ static void checkWidgets() {
     cards::Card shown;
     shown.body.children=body(picture+L","+titled+L","+row({word(L"10",L",\"size\":\"extraLarge\""),word(L"°C"),word(L"Rain")}));
     shown.pictures[L"https://example.com/a.png"]=photo;
+    // The same without the last word.
+    cards::Card silent=shown;
+    silent.body.children=body(picture+L","+titled+L","+row({word(L"10",L",\"size\":\"extraLarge\""),word(L"°C")}));
     const auto count=[&](Span size,const cards::Card* content,TilePart part,auto test) {
         const int w=size.across*128-4,h=size.down*128-4;
         tile.width=size.across;
@@ -2577,6 +2580,7 @@ static void checkWidgets() {
         const auto id=std::exchange(tile.app.id,L"widget:App!!Widgets!!WeatherWidget");
         assert(count(size,&shown,Whole,red)==0 && count(size,&shown,Ground,green)>300 && count(size,&shown,Ground,white)==0);
         assert(count(size,&shown,Caption,white)>15 && count(size,nullptr,Ground,red)==whole);
+        assert(square || count(size,&shown,Caption,white)>count(size,&silent,Caption,white));
         tile.app.id=id;
         style.labels=Always;
     }
