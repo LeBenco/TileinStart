@@ -206,9 +206,19 @@ static bool isLight(const Fill& ground) {
     const auto c=rgb(ground.color);
     return ground.opacity>60 && c.GetR()*299+c.GetG()*587+c.GetB()*114>156000;
 }
+// Every size of a widget is as wide, so that a larger one does not show it larger but says more.
+// A tile takes the one that says the most among those that it shows the largest.
+static int widgetSize(Span tile) {
+    const auto scale=[&](int size) {
+        return std::min(static_cast<float>(tile.across*128-4)/widgets::width,static_cast<float>(tile.down*128-4)/widgets::heights.at(size));
+    };
+    int size=static_cast<int>(widgets::heights.size())-1;
+    while (size && scale(size)<.95f*scale(0)) --size;
+    return size;
+}
 std::optional<widgets::Choice> widgetOf(const Appearance& a,const Tile& t,Span size) {
     if (!t.widget()) return {};
-    return widgets::Choice{t.app.id.substr(wcslen(widgetPrefix)),size.down-1,isLight(groundOf(a,t))};
+    return widgets::Choice{t.app.id.substr(wcslen(widgetPrefix)),widgetSize(size),isLight(groundOf(a,t))};
 }
 std::shared_ptr<const cards::Card> cardOf(const Appearance& a,const Tile& t,Span size) {
     const auto choice=widgetOf(a,t,size);

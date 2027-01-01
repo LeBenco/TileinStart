@@ -1,5 +1,6 @@
 #pragma once
 #include "card.h"
+#include <array>
 #include <tuple>
 
 // The widgets of Windows 11, each on a tile of its own. Microsoft does not document how a program
@@ -10,6 +11,9 @@ namespace tis::widgets {
 // The page of the Microsoft Store with the applications that have widgets, by the link that the
 // help of Windows gives.
 constexpr wchar_t store[]=L"https://go.microsoft.com/fwlink/?linkid=2226240";
+// The sizes of a widget, in the units of its card: small, medium and large.
+constexpr float width=300;
+constexpr std::array<float,3> heights{146,304,462};
 // A widget that an application of this computer offers.
 struct Offer {
     wstring id,name;

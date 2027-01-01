@@ -10,7 +10,6 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Security.Cryptography.h>
 #include <winrt/Windows.Storage.Streams.h>
-#include <array>
 #include <mutex>
 #include <optional>
 
@@ -31,7 +30,6 @@ using winrt::check_hresult;
 constexpr GUID hostClass{0x297fdbde,0x595d,0x4083,{0x82,0xb1,0x76,0x8b,0xee,0x65,0xf6,0xc9}},
                catalogClass{0x3e11df0f,0x42eb,0x4747,{0x9a,0x35,0x80,0x2d,0x98,0xb5,0xbc,0xf0}};
 constexpr wchar_t hostName[]=L"{0AEA15BE-1A7E-4030-9AA9-699D10C8A5B7}"; // Windows keeps the widgets of this program under it.
-constexpr std::array<float,3> heights{146,304,462}; // Of a small, a medium and a large widget.
 constexpr std::uint64_t largestPicture=8ull*1024*1024;
 
 using Cards=std::map<Choice,std::shared_ptr<const cards::Card>>;

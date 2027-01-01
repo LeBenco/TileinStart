@@ -62,6 +62,8 @@ Run these commands from the repository root in Command Prompt.
 
 `build.cmd` compiles the description with `midlrt` into `build\widgets`: a C++ header, and the `Microsoft.Windows.Widgets.winmd` file that `pack.cmd` adds to the package. The manifest declares its interfaces so that Windows can carry calls to the widget service. The service refuses programs without a package, so the standalone executable never contacts it. The app draws the cards itself in [card.cpp](src/card.cpp).
 
+A widget is 300 units wide in every size, so a larger size says more without showing it larger. A tile takes the largest of the three sizes among those that it shows at the largest scale, within 5%. Two places each way and three places each way therefore show the same medium widget, 1.5 times larger in the second case. Two places across are at most 252 units, or 84% of the widget's own width.
+
 The service also lists widgets that the Windows board draws on its own, from the provider `PeregrineWidgets`. It refuses them to other programs, so the menu leaves them out.
 
 ### Widget test

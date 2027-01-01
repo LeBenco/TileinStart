@@ -62,7 +62,7 @@ It works with any player that Windows shows in its own media controls. What is p
 
 On Windows 11, the menu can show widgets: weather, stocks, sports and others that your apps offer. Right-click an empty place in the menu, choose **Add a widget** and pick one. It becomes a tile where you clicked. A check mark shows the ones you already have. **Find more widgets…**, at the end of the list, opens the Microsoft Store page of the apps that offer some.
 
-Move a widget like any other tile. It cannot go in a folder. Right-click it to remove it, or choose **Customize…** to set its size and background. It takes at least two places across, and its height selects a small, medium or large widget. Click it to open the page it links to.
+Move a widget like any other tile. It cannot go in a folder. Right-click it to remove it, or choose **Customize…** to set its size and background. It takes at least two places across. A larger tile shows the widget larger, or shows more of it, depending on its shape. Click it to open the page it links to.
 
 Widgets need the installed version of Tile in Start and the Windows widget service. Otherwise **Add a widget** does not appear, and the **Live tiles** settings say why. Buttons and fields in a widget are left out. Each widget decides when its own data changes. A widget shows only its name until its data arrives.
 

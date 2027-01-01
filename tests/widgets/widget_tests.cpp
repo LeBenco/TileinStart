@@ -85,17 +85,17 @@ void clean() {
 
 // How many pixels the card changes on a plain ground.
 int drawn(const cards::Card& card) {
-    constexpr int width=300;
+    constexpr int across=static_cast<int>(width);
     const int height=static_cast<int>(card.height);
-    Gdiplus::Bitmap image(width,height,PixelFormat32bppARGB);
+    Gdiplus::Bitmap image(across,height,PixelFormat32bppARGB);
     const Gdiplus::Color ground(255,32,32,32);
     {
         Gdiplus::Graphics graphics(&image);
         graphics.Clear(ground);
-        cards::draw(graphics,card,{0,0,static_cast<float>(width),static_cast<float>(height)});
+        cards::draw(graphics,card,{0,0,width,static_cast<float>(height)});
     }
     int count=0;
-    for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+    for (int y=0;y<height;++y) for (int x=0;x<across;++x) {
         Gdiplus::Color pixel;
         image.GetPixel(x,y,&pixel);
         count+=pixel.GetValue()!=ground.GetValue();

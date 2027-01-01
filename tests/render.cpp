@@ -2469,7 +2469,8 @@ static void checkWidgets() {
     }
     for (const char* broken:{"","<svg","<svg xmlns='http://www.w3.org/2000/svg'><rect","words"}) assert(!tis::picture(std::string(broken)));
 
-    // The tile. Its height gives the size of the widget.
+    // The tile. A larger one shows the widget larger when it can: two places each way and three
+    // have the same size of it.
     Appearance style;
     style.labels=Always;
     Tile tile;
@@ -2481,7 +2482,8 @@ static void checkWidgets() {
     tile.app.id=L"widget:Weather";
     assert(!cardOf(style,tile,{2,2}) && TileTip::text(style,tile)==L"A");
     const auto asks=[&](Span size,int widget,bool light) {return widgetOf(style,tile,size)==widgets::Choice{L"Weather",widget,light};};
-    assert(asks({3,1},0,false) && asks({2,2},1,false));
+    assert(asks({2,1},0,false) && asks({2,2},1,false) && asks({2,3},2,false));
+    assert(asks({3,1},0,false) && asks({3,2},0,false) && asks({3,3},1,false));
     tile.color=0xffffff;
     assert(asks({2,3},2,true));
     tile.opacity=20;
