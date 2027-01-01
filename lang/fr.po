@@ -43,9 +43,6 @@ msgstr "Disposition"
 msgid "Full screen menu"
 msgstr "Menu en plein écran"
 
-msgid "Otherwise, drag its edges to resize it."
-msgstr "Sinon, tirez ses bords pour le redimensionner."
-
 msgid "Horizontal position"
 msgstr "Position horizontale"
 
