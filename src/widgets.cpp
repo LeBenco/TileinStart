@@ -271,7 +271,7 @@ public:
             if (page.complete && page.pattern==shown->pattern && page.data==shown->data) continue;
             page.pattern=shown->pattern;
             page.data=shown->data;
-            read(page,choice,heights.at(static_cast<size_t>(shown->size)));
+            read(page,choice,shown->size);
             changed=true;
         }
         return changed;
@@ -287,14 +287,14 @@ private:
         std::shared_ptr<const cards::Card> card;
         bool complete=false; // Every picture has come.
     };
-    void read(Page& page,const Choice& choice,float height) {
+    void read(Page& page,const Choice& choice,int size) {
         const auto former=page.card;
         page.card.reset();
         page.complete=true;
         try {
             auto card=std::make_shared<cards::Card>();
-            card->body=cards::read(page.pattern,page.data,choice.light);
-            card->height=height;
+            card->body=cards::read(page.pattern,page.data,{choice.light,size});
+            card->height=heights.at(static_cast<size_t>(size));
             card->light=choice.light;
             for (const auto& address:cards::addresses(card->body)) {
                 if (auto image=known(former,address)) card->pictures[address]=std::move(*image);

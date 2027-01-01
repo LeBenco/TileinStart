@@ -53,8 +53,13 @@ struct Card {
     mutable Gdiplus::SizeF room{};
     mutable float scale=0;
 };
+// What a card can ask about the program that shows it.
+struct Host {
+    bool light=false; // The card stands on a light ground.
+    int size=0;       // 0 to 2: small, medium or large.
+};
 // Throws when the template or the data cannot be read.
-Element read(const wstring& pattern,const wstring& data,bool light);
+Element read(const wstring& pattern,const wstring& data,const Host& host);
 std::set<wstring> addresses(const Element&); // Of its pictures.
 wstring link(const Element&); // The first page it opens, itself or through what it holds. Empty for none.
 // Its grounds and its pictures, its texts, or both.

@@ -13,7 +13,7 @@ using namespace winrt::Windows::Data::Json;
 struct Scope {
     IJsonValue data{nullptr},root{nullptr};
     int index=0; // Of the element, among those repeated for a list.
-    bool light=false;
+    Host host{};
 };
 bool holds(const IJsonValue& value) {
     if (!value || value.ValueType()==JsonValueType::Null) return false;
@@ -149,7 +149,8 @@ private:
         if (first==L"$host") {
             expect(L".");
             const auto what=name();
-            if (what==L"hostTheme") return JsonValue::CreateStringValue(scope.light?L"light":L"dark");
+            if (what==L"hostTheme") return JsonValue::CreateStringValue(scope.host.light?L"light":L"dark");
+            if (what==L"widgetSize") return JsonValue::CreateStringValue(scope.host.size==0?L"small":scope.host.size==1?L"medium":L"large");
             // The others tell what else the host can show: a header of its own, a web page, an animation.
             return truth(false);
         }
@@ -247,9 +248,9 @@ wstring shown(wstring text) {
 
 class Reader {
 public:
-    explicit Reader(bool lightGround) : light(lightGround) {}
+    explicit Reader(const Host& shownBy) : host(shownBy) {}
     Element card(const JsonObject& pattern,const IJsonValue& data) const {
-        const Scope scope{data,data,0,light};
+        const Scope scope{data,data,0,host};
         Element body;
         body.link=page(pattern,scope);
         body.down=side(word(pattern,L"verticalContentAlignment",scope));
@@ -303,10 +304,10 @@ private:
             // An element with a list of its own is repeated for each member of it.
             const auto data=get(description,L"$data",scope);
             if (!data) add(scope);
-            else if (data.ValueType()!=JsonValueType::Array) add({data,scope.root,0,light});
+            else if (data.ValueType()!=JsonValueType::Array) add({data,scope.root,0,scope.host});
             else {
                 int index=0;
-                for (const auto& member:data.GetArray()) add({member,scope.root,index++,light});
+                for (const auto& member:data.GetArray()) add({member,scope.root,index++,scope.host});
             }
         }
         return elements;
@@ -387,7 +388,7 @@ private:
         for (const auto& [name,units]:sizes) if (same(size,name)) element.width=units;
         element.fills=same(size,L"stretch");
     }
-    bool light;
+    Host host;
 };
 
 // The fonts are shared, as GDI+ prepares the letters again for each new one.
@@ -592,10 +593,10 @@ void drawPicture(Graphics& g,const Shape& shape,Bitmap& image) {
 }
 }
 
-Element read(const wstring& pattern,const wstring& data,bool light) {
+Element read(const wstring& pattern,const wstring& data,const Host& host) {
     IJsonValue values=JsonObject();
     if (!data.empty()) values=JsonValue::Parse(data);
-    return Reader(light).card(JsonObject::Parse(pattern),values);
+    return Reader(host).card(JsonObject::Parse(pattern),values);
 }
 std::set<wstring> addresses(const Element& element) {
     std::set<wstring> all;

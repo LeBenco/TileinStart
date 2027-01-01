@@ -2367,11 +2367,11 @@ static void checkWidgets() {
     using namespace tis;
     using cards::Element;
     using cards::Kind;
-    const auto body=[](const wstring& elements,const wstring& data=L"",bool light=false) {
-        return cards::read(L"{\"type\":\"AdaptiveCard\",\"body\":["+elements+L"]}",data,light).children;
+    const auto body=[](const wstring& elements,const wstring& data=L"",const cards::Host& host={}) {
+        return cards::read(L"{\"type\":\"AdaptiveCard\",\"body\":["+elements+L"]}",data,host).children;
     };
-    const auto text=[&](const wstring& value,const wstring& data=L"",bool light=false) {
-        const auto read=body(L"{\"type\":\"TextBlock\",\"text\":\""+value+L"\"}",data,light);
+    const auto text=[&](const wstring& value,const wstring& data=L"",const cards::Host& host={}) {
+        const auto read=body(L"{\"type\":\"TextBlock\",\"text\":\""+value+L"\"}",data,host);
         assert(read.size()==1 && read[0].kind==Kind::Text);
         return read[0].text;
     };
@@ -2381,7 +2381,8 @@ static void checkWidgets() {
     assert(text(L"${days[1].name}${days[7].name}${missing.name}",data)==L"Tue" && text(L"**Win** + ${",data)==L"Win + ${");
     assert(text(L"${if(yes && !none == false, 'a}', \\\"b\\\")}",data)==L"a}" && text(L"${none == '' ? 'empty' : town}",data)==L"empty");
     assert(text(L"${if(now.degrees >= 10.5 || missing, if(now.degrees < 3, 1, 2), 3)}",data)==L"2");
-    assert(text(L"${$host.hostTheme}")==L"dark" && text(L"${$host.hostTheme}",{},true)==L"light" && text(L"${if($host.isHeaderSupported, 'header', 'none')}")==L"none");
+    assert(text(L"${$host.hostTheme}")==L"dark" && text(L"${$host.hostTheme}",{},{true})==L"light" && text(L"${if($host.isHeaderSupported, 'header', 'none')}")==L"none");
+    assert(text(L"${$host.widgetSize}")==L"small" && text(L"${$host.widgetSize}",{},{false,1})==L"medium" && text(L"${$host.widgetSize}",{},{false,2})==L"large");
     assert(text(L"a${unknown(1)}b${1 +}c${('x'}")==L"abc"); // What cannot be understood gives nothing.
     assert(text(L"${"+wstring(5000,L'!')+L"yes}",data).empty() && text(L"${"+wstring(5000,L'(')+L"}").empty());
     // Dates are in the time zone and the format of the user.
@@ -2400,13 +2401,13 @@ static void checkWidgets() {
     // The page of a card: its own, or else the first one inside. Only a web page is opened.
     const auto opens=[&](const wstring& own,const wstring& inside) {
         const auto action=[](const wstring& address) {return L"\"selectAction\":{\"type\":\"Action.OpenUrl\",\"url\":\""+address+L"\"}";};
-        return cards::link(cards::read(L"{"+action(own)+L",\"body\":[{\"type\":\"TextBlock\"},{\"type\":\"Container\",\"items\":[{\"type\":\"TextBlock\","+action(inside)+L"}]}]}",data,false));
+        return cards::link(cards::read(L"{"+action(own)+L",\"body\":[{\"type\":\"TextBlock\"},{\"type\":\"Container\",\"items\":[{\"type\":\"TextBlock\","+action(inside)+L"}]}]}",data,{}));
     };
     assert(opens(L"${if($host.isUserContextAuthenticated, 'https://example.com/a', 'https://example.com/b')}",L"https://example.com/c")==L"https://example.com/b");
     assert(opens(L"example-widget://a",L"https://example.com/c")==L"https://example.com/c" && opens(L"file:///C:/a.exe",L"C:\\\\a.exe").empty());
     for (const wchar_t* broken:{L"",L"[]",L"{\"body\":"}) {
         bool refused=false;
-        try {cards::read(broken,{},false);} catch (const winrt::hresult_error&) {refused=true;}
+        try {cards::read(broken,{},{});} catch (const winrt::hresult_error&) {refused=true;}
         assert(refused);
     }
 
@@ -2428,7 +2429,7 @@ static void checkWidgets() {
         L"{\"type\":\"Column\",\"width\":\"40px\",\"style\":\"emphasis\",\"spacing\":\"none\",\"items\":[]},"
         L"{\"type\":\"Column\",\"width\":2,\"style\":\"emphasis\",\"minHeight\":\"50px\"},"
         L"{\"type\":\"Column\",\"style\":\"emphasis\",\"verticalContentAlignment\":\"bottom\",\"items\":[{\"type\":\"Image\",\"url\":\"https://example.com/b.png\",\"width\":\"10px\",\"height\":\"10px\",\"horizontalAlignment\":\"right\"}]}]},"
-        L"{\"type\":\"Container\",\"style\":\"emphasis\",\"height\":\"stretch\",\"spacing\":\"large\",\"separator\":true,\"items\":[]}]}",{},false);
+        L"{\"type\":\"Container\",\"style\":\"emphasis\",\"height\":\"stretch\",\"spacing\":\"large\",\"separator\":true,\"items\":[]}]}",{},{});
     assert((cards::addresses(card.body)==std::set<wstring>{L"https://example.com/a.png",L"https://example.com/b.png"}));
     card.height=146;
     auto shapes=place(card,300,146);
