@@ -2385,6 +2385,7 @@ static void checkWidgets() {
     assert(text(L"${$host.widgetSize}")==L"small" && text(L"${$host.widgetSize}",{},{false,1})==L"medium" && text(L"${$host.widgetSize}",{},{false,2})==L"large");
     assert(text(L"a${unknown(1)}b${1 +}c${('x'}")==L"abc"); // What cannot be understood gives nothing.
     assert(text(L"${"+wstring(5000,L'!')+L"yes}",data).empty() && text(L"${"+wstring(5000,L'(')+L"}").empty());
+    assert(text(L"-5° (-3) 10-15 non-stop - 7")==L"\x2212" L"5° (\x2212" L"3) 10-15 non-stop - 7"); // No line ends after a true minus.
     // Dates are in the time zone and the format of the user.
     SYSTEMTIME utc{2027,1,0,2,16,0,0,0},local{};
     assert(SystemTimeToTzSpecificLocalTime(nullptr,&utc,&local));

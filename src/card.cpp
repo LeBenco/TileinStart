@@ -226,7 +226,8 @@ wstring moment(const wstring& date,const wstring& style,bool day) {
     else GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,TIME_NOSECONDS,&local,nullptr,text,ARRAYSIZE(text));
     return text;
 }
-// A text as it shows: its dates in the format of the user, and without the marks of bold words.
+// A text as it shows: its dates in the format of the user, without the marks of bold words, and
+// with a true minus before a number: a line can end after a hyphen.
 wstring shown(wstring text) {
     for (const bool day:{true,false}) {
         const wstring mark=day?L"{{DATE(":L"{{TIME(";
@@ -243,6 +244,8 @@ wstring shown(wstring text) {
         }
     }
     for (size_t at=0;(at=text.find(L"**",at))!=wstring::npos;) text.erase(at,2);
+    for (size_t at=0;(at=text.find(L'-',at))!=wstring::npos;++at)
+        if (at+1<text.size() && iswdigit(text[at+1]) && (at==0 || !iswalnum(text[at-1]))) text[at]=L'\x2212';
     return text;
 }
 
