@@ -409,8 +409,8 @@ msgstr "Rogner la marge des icônes"
 msgid "Replace the declared background"
 msgstr "Remplacer le fond déclaré"
 
-msgid "Replace declared backgrounds"
-msgstr "Remplacer les fonds déclarés"
+msgid "Replace the backgrounds declared by the app"
+msgstr "Remplacer les fonds déclarés par l’application"
 
 msgid "Transparency"
 msgstr "Transparence"
