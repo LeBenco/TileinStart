@@ -86,10 +86,13 @@ jobs:
           $built = ./packaging/chocolatey/pack.ps1 -Package "out/TileinStart_$($identity.Version)_$($identity.ProcessorArchitecture).msix" -Certificate out/TileinStart-devcert.cer
           ./packaging/chocolatey/check.ps1 -Version $built.Version -Certificate out/TileinStart-devcert.cer
 
+      # packaging\pack.cmd needs both files. They keep their folders in the artifact.
       - name: Keep the tested application
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: application
-          path: out/TileinStart.exe
+          path: |
+            out/TileinStart.exe
+            build/widgets/Microsoft.Windows.Widgets.winmd
           if-no-files-found: error
           retention-days: 14
