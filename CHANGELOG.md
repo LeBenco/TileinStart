@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0
+
+- A tile can show the notifications of its app, or what a music or video player is playing, with buttons to pause and skip. Both are off by default. Turn them on in the new **Live tiles** settings, or for a single tile.
+- On Windows 11, the menu can show widgets, such as the weather. Right-click an empty place in the menu to add one. Its tile shows an icon that opens the widget, or the widget itself.
+- The menu can take less than the full screen. Clear **Full screen menu** in the **Layout** settings, then drag its edges and choose where it stands.
+- A group can go without a title: clear its name.
+- Setup now has a window. It asks when to use Tile in Start, and shows its progress and any error.
+- Saving the menu no longer fails when another program, such as an antivirus or a backup, briefly reads the layout file.
+
 ## 1.2.1
 
 - Tile in Start now reads Windows pins in a single background export while it loads the app list. This speeds up the first import and subsequent refreshes.
