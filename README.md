@@ -34,7 +34,7 @@ Placement is freer than in Windows 10: groups move sideways one tile at a time, 
 
 ### Picture of a tile
 
-Under **Customize…**, double-click the preview to pick a picture. Keep the file in place: Tile in Start only remembers its path.
+A tile can show a picture of yours (PNG, JPEG or BMP), an ICO file, or any icon from Windows or an EXE or DLL file. Under **Customize…**, double-click the preview to choose. Keep the file in place: Tile in Start only remembers its path.
 
 ### Live tiles
 
@@ -52,4 +52,4 @@ See [Build and test](TECHNICAL.md#build-and-test) in the technical note.
 
 ## License
 
-Tile in Start is distributed under the [GNU GPL version 3](LICENSE). The icon picker comes from [IconicFolders](https://github.com/LeBenco/IconicFolders), by the same author and under the same license. The [WIL](https://github.com/microsoft/wil) header library from Microsoft is included in `external/wil` under the MIT license, with its notices.
+Tile in Start is distributed under the [GNU GPL version 3](LICENSE). The [WIL](https://github.com/microsoft/wil) header library from Microsoft is included in `external/wil` under the MIT license, with its notices.
