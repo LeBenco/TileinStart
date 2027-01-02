@@ -18,46 +18,33 @@ Setup includes Tile in Start’s own self-signed certificate. See the [technical
 
 ## Usage
 
-Tiles, groups and folders work much like those of the Windows 10 Start menu. Here is what differs or is less obvious.
+Tile in Start works like the Start menu of Windows 10. Only what differs is described here.
 
 ### Switch menus
 
-Setup asks whether the Start button and the Windows key should open your tiles for this session only or at every sign-in. Updates keep your choice.
-
-To change it later, launch Tile in Start, or click the sliders above the gear in the menu:
-
-- **Turn on Tile in Start** also starts it at every sign-in.
-- **Use the Windows menu** also turns off automatic startup. Close the settings to quit.
-
-Both take effect immediately, even if you click **Cancel**.
+Launch Tile in Start, or click the sliders above the gear in the menu, to open its settings. **Turn on Tile in Start** also starts it at every sign-in. **Use the Windows menu** brings the Windows menu back and turns off automatic startup.
 
 ### Arrange your tiles
 
-Tile in Start imports your Windows pins on first use, including groups and folders on Windows 10. After that, your changes leave the Windows menu as it is. Apps that you newly pin in Windows appear in a group called **New**.
+Your Windows pins are imported on first use. What you change afterwards leaves the Windows menu as it is.
 
-Placement is freer than in Windows 10. Groups move sideways one tile at a time, and you can leave gaps between groups and within a group. Drag a tile into open space to create a group.
+Placement is freer than in Windows 10: groups move sideways one tile at a time, and you can leave gaps between and within them.
 
-**The settings of a tile override those of the menu.** For example, you can hide labels across the menu and show them only on selected tiles. Right-click a tile and choose **Customize…**.
-
-To resize the menu by its edges, first clear **Full screen menu** in the **Layout** settings.
+**The settings of a tile override those of the menu.** For example, hide all labels, then show them on a few tiles with **Customize…**.
 
 ### Picture of a tile
 
-Under **Customize…**, double-click the preview to pick a picture or icon. Keep the source file in place: Tile in Start only remembers its path.
+Under **Customize…**, double-click the preview to pick a picture. Keep the file in place: Tile in Start only remembers its path.
 
 ### Live tiles
 
-Tiles can show the notifications of their app, or what a music or video player is playing. Both are off by default. Turn them on in the **Live tiles** settings. They are read on your PC, and neither stored nor sent.
+Tiles can show notifications and what is playing. Turn this on in the **Live tiles** settings.
 
-On Windows 11, right-click an empty place in the menu to add a widget, such as the weather. Its tile shows an icon that opens the widget, or the widget itself, as set under **Customize…**. Microsoft does not document how other programs can show widgets, so [a Windows update may break them](TECHNICAL.md#windows-11-widgets).
+On Windows 11, right-click an empty place in the menu to add a widget, such as the weather. [A Windows update may break widgets](TECHNICAL.md#windows-11-widgets).
 
 ### Language
 
-Tile in Start is available in English and French, and follows the Windows language. You can [add a translation](TECHNICAL.md#translations).
-
-### Updates
-
-Weekly checks for a new version are off by default. Turn them on under **About**.
+Tile in Start follows the Windows language, in English or French. You can [add a translation](TECHNICAL.md#translations).
 
 ## Build
 
